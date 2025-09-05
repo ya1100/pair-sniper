@@ -1,0 +1,5 @@
+chain_id: 1
+ws: "ws://localhost:8546"
+http: "http://localhost:8545"
+api:
+  bind: "127.0.0.1:8090"

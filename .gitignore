@@ -1,0 +1,18 @@
+# Rust
+/target
+**/*.rs.bk
+
+# macOS
+.DS_Store
+
+# IDE
+.idea/
+.vscode/
+
+# Env
+.env
+.env.*
+/configs/**/secrets*.yaml
+
+# Logs
+logs/

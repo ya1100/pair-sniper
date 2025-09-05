@@ -1,0 +1,8 @@
+[package]
+name = "sniper-storage-hot"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+anyhow = { workspace = true }
+rocksdb = { workspace = true }

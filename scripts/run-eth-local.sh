@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+RUST_LOG=${RUST_LOG:-info} cargo run -p pair-sniper-eth
+EOF
+chmod +x "$ROOT/scripts/run-eth-local.sh"
+
+echo "[✓] Scaffold complete at $ROOT/"
