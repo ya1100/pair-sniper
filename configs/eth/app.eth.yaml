@@ -3,3 +3,7 @@ ws: "ws://localhost:8546"
 http: "http://localhost:8545"
 api:
   bind: "127.0.0.1:8090"
+
+watcher:
+  candidate_ttl_secs: 1200   # 20 minutes
+  gc_interval_secs: 5        # sweep expired candidates every 5s
