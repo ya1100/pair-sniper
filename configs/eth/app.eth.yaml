@@ -7,3 +7,6 @@ api:
 watcher:
   candidate_ttl_secs: 1200   # 20 minutes
   gc_interval_secs: 5        # sweep expired candidates every 5s
+  armed_ttl_secs: 600
+  seeder_scan_every_secs: 15   # how often to poll latest block
+  seeder_backfill_blocks: 200  # on first run, scan last N blocks to establish cursor

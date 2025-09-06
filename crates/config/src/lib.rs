@@ -15,6 +15,9 @@ pub struct AppCfg {
 pub struct WatcherCfg {
     pub candidate_ttl_secs: u64,
     pub gc_interval_secs: u64,
+    pub armed_ttl_secs: u64,
+    pub seeder_scan_every_secs: u64,
+    pub seeder_backfill_blocks: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -31,6 +34,7 @@ pub fn load_chain_cfg(path: &str) -> Result<AppCfg> {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RoutersCfg {
     pub uniswap_v2: UniV2,
+    pub uniswap_v3: UniV2,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
