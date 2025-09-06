@@ -1,0 +1,10 @@
+[package]
+name = "sniper-state"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+serde = { workspace = true }
+parking_lot = { workspace = true }
+time = { workspace = true }
+alloy-primitives = { workspace = true, features = ["serde"] }

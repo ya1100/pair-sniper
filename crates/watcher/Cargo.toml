@@ -4,8 +4,13 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+core-types = { path = "../core-types" }
+sniper-config = { path = "../config" }
+sniper-state = { path = "../../crates/state" }
+
 anyhow = { workspace = true }
 tracing = { workspace = true }
 tokio = { workspace = true }
-core-types = { path = "../core-types" }
-sniper-config = { path = "../config" }
+ethers = { workspace = true }
+futures-util = { workspace = true }
+alloy-primitives = { workspace = true }
