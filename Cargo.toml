@@ -16,6 +16,7 @@ members = [
   "crates/metrics",
   "crates/api",
   "crates/config",
+  "crates/state",
 ]
 
 resolver = "2"
@@ -51,6 +52,7 @@ serde_yaml = "0.9"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "signal"] }
 axum  = { version = "0.7", default-features = false, features = ["tokio", "http1", "json"] }
 hyper = "1"
+futures-util = "0.3"
 
 # ───────────────────────────────────────────────────────────────────────────────
 # Observability (logging & tracing)
@@ -64,6 +66,9 @@ tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter", "json"]
 # ───────────────────────────────────────────────────────────────────────────────
 alloy-primitives = { version = "0.8", features = ["serde"] }
 alloy-sol-types  = { version = "0.8", features = ["serde"] }
+
+# ── EVM client & ABI/event decoding (ethers v2) ───────────────────────────────
+ethers = { version = "2", default-features = false, features = ["ws", "rustls", "abigen"] }
 
 # ───────────────────────────────────────────────────────────────────────────────
 # Local EVM simulation

@@ -1,25 +1,38 @@
 use anyhow::Result;
 use tracing::info;
 
+
 #[tokio::main]
 async fn main() -> Result<()> {
     metrics::init_tracing();
-
     let cfg = config::load_chain_cfg("configs/eth/app.eth.yaml")?;
     info!("🚀 pair-sniper-eth starting");
     info!("chain_id={} ws={} http={}", cfg.chain_id, cfg.ws, cfg.http);
 
-    // Wire minimal tasks (stubs compile; fill implementations incrementally)
+    let state = sniper_state::SharedState::new();
+
     let _hot = storage_hot::HotStore::new_default()?;
     let _analytics = storage_analytics::start_writer().await?;
 
-    let _watch = watcher::start(cfg.clone()).await?;
+    // pass state to watcher + api
+    let _watch = watcher::start(cfg.clone(), state.clone()).await?;
     let _pos_mgr = positions::start_manager().await?;
-
-    // Start HTTP status server (don’t start twice)
     api::start_server(cfg.api.bind.clone()).await?;
 
-    // Wait for Ctrl-C
+    tokio::spawn({
+        let state = state.clone();
+        let gc_every = std::time::Duration::from_secs(cfg.watcher.gc_interval_secs);
+        async move {
+            loop {
+                let removed = state.gc_candidates(sniper_state::now_ms());
+                if removed > 0 {
+                    tracing::debug!(removed, "GC candidates");
+                }
+                tokio::time::sleep(gc_every).await;
+            }
+        }
+    });
+
     tokio::signal::ctrl_c().await?;
     Ok(())
 }
