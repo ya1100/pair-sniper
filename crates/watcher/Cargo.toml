@@ -7,10 +7,13 @@ edition = "2021"
 core-types = { path = "../core-types" }
 sniper-config = { path = "../config" }
 sniper-state = { path = "../../crates/state" }
-
+sniper-validator = { path = "../validator" }
 anyhow = { workspace = true }
 tracing = { workspace = true }
 tokio = { workspace = true }
 ethers = { workspace = true }
 futures-util = { workspace = true }
 alloy-primitives = { workspace = true }
+serde = { version = "1.0.219", features = ["derive"] }
+reqwest = "0.11.27"
+time = "0.3.43"
