@@ -53,6 +53,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net",
 axum  = { version = "0.7", default-features = false, features = ["tokio", "http1", "json"] }
 hyper = "1"
 futures-util = "0.3"
+reqwest = { version = "0.11", features = ["json", "rustls-tls"] }
 
 # ───────────────────────────────────────────────────────────────────────────────
 # Observability (logging & tracing)
