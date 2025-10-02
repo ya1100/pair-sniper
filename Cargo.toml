@@ -1,14 +1,10 @@
 [workspace]
 members = [
-  "apps/pair-sniper-eth",
-  "apps/pair-sniper-base",
-  "crates/core-types",
-  "crates/chain-core",
-  "crates/chain-eth",
-  "crates/chain-base",
+  "apps/pair-daemon-eth",
+  "apps/pair-watcher-eth",
+  "apps/pair-scanner-eth",
   "crates/watcher",
   "crates/validator",
-  "crates/sim",
   "crates/trader",
   "crates/positions",
   "crates/storage-hot",
@@ -17,6 +13,7 @@ members = [
   "crates/api",
   "crates/config",
   "crates/state",
+  "crates/block-scanner"
 ]
 
 resolver = "2"
@@ -54,13 +51,11 @@ axum  = { version = "0.7", default-features = false, features = ["tokio", "http1
 hyper = "1"
 futures-util = "0.3"
 reqwest = { version = "0.11", features = ["json", "rustls-tls"] }
-
 # ───────────────────────────────────────────────────────────────────────────────
 # Observability (logging & tracing)
 # ───────────────────────────────────────────────────────────────────────────────
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter", "json"] }
-
 # ───────────────────────────────────────────────────────────────────────────────
 # EVM / chain primitives & ABI types (Alloy)
 # (Swap for ethers-rs later if you prefer; keep serde features aligned)
@@ -70,7 +65,7 @@ alloy-sol-types  = { version = "0.8", features = ["serde"] }
 
 # ── EVM client & ABI/event decoding (ethers v2) ───────────────────────────────
 ethers = { version = "2", default-features = false, features = ["ws", "rustls", "abigen"] }
-
+#ethers = "2.0"
 # ───────────────────────────────────────────────────────────────────────────────
 # Local EVM simulation
 # ───────────────────────────────────────────────────────────────────────────────
@@ -82,4 +77,5 @@ revm = "21"
 # - SQLx (Postgres): analytics & PnL (async, off hot path)
 # ───────────────────────────────────────────────────────────────────────────────
 rocksdb = "0.22"
-sqlx = { version = "0.7", default-features = false, features = ["runtime-tokio-rustls", "postgres", "uuid", "macros"] }
+#sqlx = { version = "0.7", default-features = false, features = ["runtime-tokio-rustls", "postgres", "uuid", "macros"] }
+sqlx = { version = "0.7", default-features = false, features = ["runtime-tokio", "macros", "postgres", "uuid", "chrono", "migrate"] }

@@ -4,10 +4,11 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-core-types = { path = "../core-types" }
 sniper-config = { path = "../config" }
-sniper-state = { path = "../../crates/state" }
+sniper-state = { path = "../state" }
 sniper-validator = { path = "../validator" }
+storage-hot = { package = "sniper-storage-hot", path = "../storage-hot" }
+
 anyhow = { workspace = true }
 tracing = { workspace = true }
 tokio = { workspace = true }

@@ -1,0 +1,21 @@
+[package]
+name = "pair-daemon-eth"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tracing = { workspace = true }
+tokio = { workspace = true }
+anyhow = { workspace = true }
+alloy-primitives = { workspace = true }
+tracing-subscriber  = { workspace = true }
+sniper_watcher = { package = "sniper-watcher", path = "../../crates/watcher" }
+validator = { package = "sniper-validator", path = "../../crates/validator" }
+api = { package = "sniper-api", path = "../../crates/api" }
+sniper-state = { path = "../../crates/state" }
+sniper_config = { package = "sniper-config", path = "../../crates/config" }
+storage-hot = { package = "sniper-storage-hot", path = "../../crates/storage-hot" }
+storage-analytics = { package = "sniper-storage-analytics", path = "../../crates/storage-analytics" }
+sniper_block_scanner = { package = "sniper-block-scanner", path = "../../crates/block-scanner" }
+sniper_trader = { package = "sniper-trader", path = "../../crates/trader" }

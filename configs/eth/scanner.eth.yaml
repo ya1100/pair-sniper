@@ -1,0 +1,36 @@
+chain_id: 11155111
+ws: "ws://localhost:18546"
+http: "http://localhost:18545"
+api:
+  bind: "127.0.0.1:18090"
+
+#chain_id: 1
+#http: "http://localhost:8545"
+#log_http: "http://localhost:8545"        # optional: dedicated endpoint for getLogs
+confirmations: 3
+swap_window_blocks: 2
+step_mode: "per_block"                    # or "range"
+min_liquidity_eth: 0.5
+concurrency_checks: 6
+timeout_ms_check: 500
+backfill_blocks: 3000
+cursor_store: "rocksdb://./data/scanner_cursor"  # or postgres DSN
+validator_queue: "rocksdb://./data/validator_q"  # or "redis://localhost:6379/0"
+validation_mode: "All"                    # reuses your ValidationMode
+honeypot:
+  api: "https://api.honeypot.is/v2/IsHoneypot"
+  chain_id: 1
+  simulate_liquidity: false
+  force_simulate: false
+
+scanner:
+  enabled: true
+  confirmations: 2            # reorg buffer
+  min_liquidity_eth: 0.5
+  swap_window_blocks: 0       # 0 = same block; 1 = allow B+1
+  concurrency_checks: 6
+  timeout_ms_check: 300
+
+trader:
+  amount_eth_per_trade: 0.2
+  private_submit: false
