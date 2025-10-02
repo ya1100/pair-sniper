@@ -5,6 +5,9 @@ use std::sync::Arc;
 
 use sniper_config::ValidationRules;
 pub mod advanced;
+mod worker;
+
+pub use worker::start_worker as start_validator_worker;
 
 abigen!(
     ERC20,

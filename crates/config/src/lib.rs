@@ -9,17 +9,36 @@ pub struct AppCfg {
     pub http: String,
     pub api: ApiCfg,
     pub watcher: WatcherCfg,
+    pub scanner: ScannerCfg,
     pub validator: ValidatorCfg,
+    pub mempool: MempoolCfg,
+    pub sniper: SniperCfg,
+    pub rechecker: Option<RecheckerCfg>,
+    pub trader: TraderCfg,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WatcherCfg {
+    pub enabled: bool,
     pub candidate_ttl_secs: u64,
     pub gc_interval_secs: u64,
     pub armed_ttl_secs: u64,
     pub seeder_scan_every_secs: u64,
     pub seeder_backfill_blocks: u64,
 }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ScannerCfg {
+    pub enabled: bool,
+    pub confirmations: u64,         // e.g., 2
+    pub swap_window_blocks: u64,    // 0 = same block
+    pub min_liquidity_eth: f64,     // e.g., 0.5
+    pub concurrency_checks: usize,  // e.g., 6
+    pub timeout_ms_check: u64,      // e.g., 300
+    pub log_http: String,           // RPC for getLogs
+    pub read_http: String,          // RPC for state reads
+}
+
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ValidatorCfg {
@@ -30,6 +49,71 @@ pub struct ValidatorCfg {
     pub basic: BasicCfg,
     pub advanced: AdvancedCfg,
 }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RecheckerCfg {
+    pub enabled: bool,
+    pub source: String,               // "honeypot" | "onchain" | "hybrid"
+    pub interval_ms: u64,
+    pub max_parallel: usize,
+    pub min_liquidity_usd: Option<f64>,
+    pub backoff_ms: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MempoolCfg {
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SniperCfg {
+    pub enabled: bool,
+    pub simulate_only: bool,
+    pub max_parallel: usize,
+    pub buy: BuyCfg,
+    // pub gas: GasCfg,
+}
+
+// in your app (pair-daemon-eth) when spawning the worker:
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TraderCfg {
+    pub http_send: String,
+    pub private_key_env: String,   // e.g. "SNIPER_PRIVKEY"
+    pub slippage_bps: u16,         // e.g. 300 = 3%
+    pub buy_amount_eth: f64,       // default amount
+    pub deadline_secs: u64,        // e.g. 30
+    pub max_retries: u8,           // 0..=3
+    pub amount_eth_per_trade: f64,
+    pub gas_reserve_eth: f64,
+    pub gas: GasCfg,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GasCfg {
+    pub strategy: String,
+    pub max_base_fee_gwei: f64,
+    pub priority_fee_gwei: f64,
+    pub base_fee_multiplier: f64,
+    pub gas_limit: u64,
+    pub gas_limit_buffer_pct: f64,
+}
+
+// #[derive(Clone, Debug, Serialize, Deserialize)]
+// pub struct GasCfg {
+//     pub strategy: String,
+//     pub max_base_fee_gwei: f64,
+//     pub priority_fee_gwei: f64,
+//     pub base_fee_multiplier: f64,
+//     pub gas_limit: u64,
+//     pub gas_limit_buffer_pct: f64,
+// }
+
+// #[derive(Clone)]
+// pub struct RoutersCfg {
+//     pub weth: alloy_primitives::Address,
+//     pub uniswap_v2_router02: alloy_primitives::Address,
+// }
+
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -71,6 +155,19 @@ pub struct ValidationRules {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct BuyCfg {
+    pub weth_in_wei: String,
+    pub slippage_bps: u16,
+    pub deadline_secs: u64,
+}
+
+// #[derive(Clone, Debug, Serialize, Deserialize)]
+// pub struct GasCfg {
+//     pub max_fee_gwei: u64,
+//     pub priority_fee_gwei: u64,
+// }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ApiCfg {
     pub bind: String,
 }
@@ -90,11 +187,17 @@ pub struct RoutersCfg {
     pub uniswap_v2: UniV2,
     pub uniswap_v3: UniV3,
     pub weth: String,
+    pub routers: Routers,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct UniV2 {
     pub factory: String, // keep as string; ethers can parse 0x addr
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Routers {
+    pub uniswap_v2_router02: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -1,17 +1,12 @@
-weth: "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"
+#  https://docs.uniswap.org/contracts/v3/reference/deployments/ethereum-deployments
+#  https://docs.uniswap.org/contracts/v2/reference/smart-contracts/v2-deployments
 
+weth: "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"
 uniswap_v2:
   factory: "0x5C69bEe701ef814a2B6a3EDD4B1652CB9cc5aA6f"
-
+  uniswap_v3_position_manager: "0xC36442b4a4522E871399CD717aBDD847Ab11FE88"
 uniswap_v3:
   factory: "0x1F98431c8aD98523631AE4a59f267346ea31F984"
-
-sushiswap_v2:
-  factory: "0xC0AEe478e3658e2610c5F7A4A2E1777cE9e4f2Ac"
-
-pancakeswap_v3:
-  factory: "0x0BFbCF9fa4f9C56B0F40a671Ad40E0805A091865"
-
-shibaswap_v2:
-  factory: "0xD9CE49caf7299DaF18ffFcB2b84a44fD33412509"
-
+routers:
+  uniswap_v2_router02: "0x7a250d5630B4cF539739dF2C5dAcb4c659F2488D"
+  uniswap_v3_position_manager: "0xC36442b4a4522E871399CD717aBDD847Ab11FE88"

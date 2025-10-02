@@ -4,8 +4,8 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-core-types = { path = "../core-types" }
 sniper-config = { path = "../config" }
+storage-hot = { package = "sniper-storage-hot", path = "../storage-hot" }
 anyhow = { workspace = true }
 ethers = { workspace = true }
 serde = { workspace = true }
@@ -13,3 +13,4 @@ serde_json = { workspace = true }
 tokio = { workspace = true }
 reqwest = { workspace = true }
 tracing = { workspace = true }
+alloy-primitives = { workspace = true }

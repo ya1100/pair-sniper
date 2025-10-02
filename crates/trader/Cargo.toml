@@ -7,4 +7,8 @@ edition = "2021"
 anyhow = { workspace = true }
 tracing = { workspace = true }
 tokio = { workspace = true }
-core-types = { path = "../core-types" }
+ethers = { workspace = true }
+alloy-primitives = { workspace = true }
+serde = { workspace = true }
+storage-hot = { package = "sniper-storage-hot", path = "../storage-hot" }
+storage-analytics = { package = "sniper-storage-analytics", path = "../storage-analytics" }

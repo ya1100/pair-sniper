@@ -1,0 +1,15 @@
+[package]
+name = "pair-scanner-eth"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+tracing = { workspace = true }
+tokio = { workspace = true }
+anyhow = { workspace = true }
+#alloy-primitives = { workspace = true }
+#ethers = "2.0"
+#metrics = { package = "sniper-metrics", path = "../../crates/metrics" }
+#config = { package = "sniper-config", path = "../../crates/config" }
+#storage-hot = { package = "sniper-storage-hot", path = "../../crates/storage-hot" }
+#block-scanner = { package = "sniper-block-scanner", path = "../../crates/block-scanner" }

@@ -1,9 +1,13 @@
 [package]
-name = "pair-sniper-eth"
+name = "pair-watcher-eth"
 version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+tracing = { workspace = true }
+tokio = { workspace = true }
+anyhow = { workspace = true }
+reqwest = { workspace = true }
 metrics = { package = "sniper-metrics", path = "../../crates/metrics" }
 config = { package = "sniper-config", path = "../../crates/config" }
 watcher = { package = "sniper-watcher", path = "../../crates/watcher" }
@@ -15,7 +19,3 @@ storage-analytics = { package = "sniper-storage-analytics", path = "../../crates
 api = { package = "sniper-api", path = "../../crates/api" }
 
 sniper-state = { path = "../../crates/state" }
-
-tracing = { workspace = true }
-tokio = { workspace = true }
-anyhow = { workspace = true }
