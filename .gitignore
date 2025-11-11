@@ -1,6 +1,7 @@
 # Rust
 /target
 **/*.rs.bk
+Cargo.lock
 
 # macOS
 .DS_Store
@@ -16,3 +17,4 @@
 
 # Logs
 logs/
+
