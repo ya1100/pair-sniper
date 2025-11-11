@@ -7,3 +7,4 @@ edition = "2021"
 serde = { workspace = true }
 serde_yaml = { workspace = true }
 anyhow = { workspace = true }
+notification = { package = "sniper-notification", path = "../notification" }

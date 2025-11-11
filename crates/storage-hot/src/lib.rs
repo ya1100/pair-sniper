@@ -72,7 +72,7 @@ pub struct ValidationResult {
     #[serde(default)]
     pub reason: Option<String>,
     #[serde(default)]
-    pub risk_level: Option<u32>,
+    pub risk_level: Option<i32>,
     #[serde(default)]
     pub is_honeypot: Option<bool>,
     #[serde(default)]

@@ -11,7 +11,7 @@ members = [
   "crates/config",
   "crates/state",
   "crates/block-scanner"
-]
+, "crates/notification"]
 
 resolver = "2"
 

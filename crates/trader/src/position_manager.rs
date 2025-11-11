@@ -188,7 +188,7 @@ async fn evaluate_position(
     routers: RoutersCfg,
     hot: Arc<HotStore>,
     chain_id: u64,
-    quote_wei: EU256,  // We'll ignore this now
+    _quote_wei: EU256,  // We'll ignore this now
     tp_pct: f64,
     max_hold_ms: i128,
     pos: HotPosition,

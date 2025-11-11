@@ -1,0 +1,24 @@
+Enhancements Phase 1
+    - Enhance sell logic
+    - Add telegram integration
+    - Use this token to access the HTTP API:8552301365:AAE2ahoCR8Y1R5pFOM382V_vGcntKykjUYQ
+        curl "https://api.telegram.org/bot<YOUR_BOT_TOKEN>/getUpdates"
+        curl "https://api.telegram.org/8552301365:AAE2ahoCR8Y1R5pFOM382V_vGcntKykjUYQ/getUpdates"
+        curl https://api.telegram.org/8552301365:AAE2ahoCR8Y1R5pFOM382V_vGcntKykjUYQ/getMe
+        curl -X POST "https://api.telegram.org/bot8552301365:AAE2ahoCR8Y1R5pFOM382V_vGcntKykjUYQ/sendMessage" -d "chat_id=5974113682&text=Hello+from+pair-sniper+🚀"
+
+Enhancements Phase 2
+    - Enhance buy/sell logic to resubmit transaction if failed
+    - Add logic to capture if denouced token owner or check owner status
+    - Add support for v3 tokens
+    - clean up and removed unused code
+    - prod deployment through jar
+    - Run bot from release branch
+    - update start script to build and deploy jar, maybe locally
+        - do some research on this process
+    - Enhance telegram notifications
+
+Enhancements Phase 3
+    - Add logic to monitor most recent block
+    - Node health monitoring
+    - bot health monitoring

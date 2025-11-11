@@ -16,6 +16,7 @@ pub struct AppCfg {
     pub rechecker: Option<RecheckerCfg>,
     pub trader: TraderCfg,
     pub position_manager: PositionManagerCfg,
+    pub notification: Option<notification::NotificationConfig>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -51,15 +52,6 @@ pub struct PositionManagerCfg {
     pub max_hold_time_secs: u64,
 }
 
-// #[derive(Clone, Debug, Serialize, Deserialize)]
-// pub struct ValidatorCfg {
-//     pub enabled: bool,
-//     pub timeout_ms: u64,
-//     pub concurrency: usize,
-//     pub mode: ValidationMode,
-//     pub basic: BasicCfg,
-//     pub advanced: AdvancedCfg,
-// }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RecheckerCfg {
@@ -110,23 +102,6 @@ pub struct GasCfg {
     pub gas_limit: u64,
     pub gas_limit_buffer_pct: f64,
 }
-
-// #[derive(Clone, Debug, Serialize, Deserialize)]
-// pub struct GasCfg {
-//     pub strategy: String,
-//     pub max_base_fee_gwei: f64,
-//     pub priority_fee_gwei: f64,
-//     pub base_fee_multiplier: f64,
-//     pub gas_limit: u64,
-//     pub gas_limit_buffer_pct: f64,
-// }
-
-// #[derive(Clone)]
-// pub struct RoutersCfg {
-//     pub weth: alloy_primitives::Address,
-//     pub uniswap_v2_router02: alloy_primitives::Address,
-// }
-
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -248,12 +223,6 @@ pub struct BuyCfg {
     pub slippage_bps: u16,
     pub deadline_secs: u64,
 }
-
-// #[derive(Clone, Debug, Serialize, Deserialize)]
-// pub struct GasCfg {
-//     pub max_fee_gwei: u64,
-//     pub priority_fee_gwei: u64,
-// }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ApiCfg {

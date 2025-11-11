@@ -19,3 +19,4 @@ storage-hot = { package = "sniper-storage-hot", path = "../../crates/storage-hot
 storage-analytics = { package = "sniper-storage-analytics", path = "../../crates/storage-analytics" }
 sniper_block_scanner = { package = "sniper-block-scanner", path = "../../crates/block-scanner" }
 sniper_trader = { package = "sniper-trader", path = "../../crates/trader" }
+sniper_notification = { package = "sniper-notification", path = "../../crates/notification" }

@@ -13,6 +13,7 @@ serde = { workspace = true }
 storage-hot = { package = "sniper-storage-hot", path = "../storage-hot" }
 storage-analytics = { package = "sniper-storage-analytics", path = "../storage-analytics" }
 sniper-state = { path = "../../crates/state" }
+notification = { package = "sniper-notification", path = "../notification" }
 async-trait = "0.1.89"
 futures-util = "0.3.31"
 url = "2.5.7"

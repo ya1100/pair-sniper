@@ -210,7 +210,7 @@ async fn handle_one(
         },
         // basic_ok: None,
         // adv_ok: None,
-        risk_level: Some(eng.total_score as u32),
+        risk_level: Some(eng.total_score),
         is_honeypot: None,
         simulation_success: Some(matches!(eng.decision, Decision::ProbeBuy | Decision::FullBuy)),
         liquidity_eth: eng.liq_eth,
