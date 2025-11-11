@@ -35,6 +35,14 @@ pub enum PairStatus {
     Archived,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TradeSide {
+    #[default]
+    Buy,
+    Sell,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct PairInfo {
     pub token0: Address,
@@ -64,10 +72,6 @@ pub struct ValidationResult {
     #[serde(default)]
     pub reason: Option<String>,
     #[serde(default)]
-    pub basic_ok: Option<bool>,
-    #[serde(default)]
-    pub adv_ok: Option<bool>,
-    #[serde(default)]
     pub risk_level: Option<u32>,
     #[serde(default)]
     pub is_honeypot: Option<bool>,
@@ -89,9 +93,30 @@ pub struct TradeJob {
     #[serde(default)]
     pub strategy: Option<String>,
     pub source: PairSource,
+    pub side: TradeSide,
 }
 
-// Convenience constructors
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SellJob {
+    pub ts_ms: i128,
+    pub pair: Address,
+    pub token: Address,
+    /// Hex "0x..." of the entry/buy tx for idempotency & traceability
+    pub entry_tx: Option<String>,
+    /// Token amount acquired (wei), stored as string
+    pub entry_amount_token_wei: Option<String>,
+    /// Optional plan metadata (e.g., "tp_only"), thresholds, etc.
+    #[serde(default)]
+    pub plan: Option<String>,
+    #[serde(default)]
+    pub tp_pct: Option<f64>,
+    #[serde(default)]
+    pub sl_pct: Option<f64>,
+    #[serde(default)]
+    pub source: PairSource,
+}
+
+
 impl PairInfo {
     pub fn new(
         token0: Address,
@@ -131,7 +156,31 @@ impl ValidationResult {
 
 impl TradeJob {
     pub fn new(ts_ms: i128, pair: Address, token: Address) -> Self {
-        Self { ts_ms, pair, token, buy_amount_eth: None, strategy: None, source: Default::default() }
+        Self {
+            ts_ms,
+            pair,
+            token,
+            buy_amount_eth: None,
+            strategy: None,
+            source: Default::default(),
+            side: TradeSide::Buy
+        }
+    }
+}
+
+impl SellJob {
+    pub fn new(ts_ms: i128, pair: Address, token: Address) -> Self {
+        Self {
+            ts_ms,
+            pair,
+            token,
+            entry_tx: None,
+            entry_amount_token_wei: None,
+            plan: None,
+            tp_pct: None,
+            sl_pct: None,
+            source: PairSource::Manual,
+        }
     }
 }
 
@@ -167,10 +216,23 @@ pub mod keys {
     pub fn pfx_trade_job(chain: u64) -> String {
         format!("tradejob:{chain}:")
     }
+
     #[inline]
-    pub fn k_trade_sent(chain: u64, pair: &alloy_primitives::Address) -> String {
-        format!("tradesent:{chain}:{pair:x}")
+    pub fn k_trade_sent(chain: u64, pair: &alloy_primitives::Address, side: &str, tag: Option<&str>) -> String {
+        match tag {
+            Some(t) => format!("tradesent:{chain}:{pair:x}:{side}:{t}"),
+            None => format!("tradesent:{chain}:{pair:x}:{side}"),
+        }
     }
+    #[inline]
+    pub fn k_sell_job(chain: u64, ts_ms: i128, pair: &Address) -> String {
+        format!("selljob:{chain}:{ts_ms:020}:{pair:x}")
+    }
+    #[inline]
+    pub fn pfx_sell_job(chain: u64) -> String {
+        format!("selljob:{chain}:")
+    }
+
 }
 
 #[derive(Debug)]
@@ -179,6 +241,7 @@ pub struct HotStore {
     // simple mutex to serialize drain operations per-queue (optional but avoids split-brain acks)
     drain_lock_val: Arc<Mutex<()>>,
     drain_lock_trade: Arc<Mutex<()>>,
+    drain_lock_sell: Arc<Mutex<()>>,
 }
 
 // Manual Clone implementation
@@ -188,6 +251,7 @@ impl Clone for HotStore {
             db: Arc::clone(&self.db),
             drain_lock_val: Arc::new(Mutex::new(())),
             drain_lock_trade: Arc::new(Mutex::new(())),
+            drain_lock_sell: Arc::new(Mutex::new(())),
         }
     }
 }
@@ -199,19 +263,6 @@ impl HotStore {
         std::fs::create_dir_all(&path).ok();
         path.push("hot.db");
         Self::open(path)
-    }
-
-    /// Returns true if this is the first time we mark trade as sent for this pair.
-    // pub fn mark_trade_sent_if_new(&self, chain: u64, pair: alloy_primitives::Address, ) -> anyhow::Result<bool> {
-    //     let k = keys::k_trade_sent(chain, &pair);
-    //     // store the tiny "sent" flag in the trade_jobs CF (fine for MVP)
-    //     self.put_if_absent("trade_jobs", &k, b"1")
-    // }
-
-    pub fn mark_trade_sent_if_new(&self, chain: u64, pair: alloy_primitives::Address, ) -> anyhow::Result<bool> {
-        let k = keys::k_trade_sent(chain, &pair);
-        // Fix: store in the correct column family
-        self.put_if_absent("trade_flags", &k, b"1")
     }
 
 
@@ -229,6 +280,8 @@ impl HotStore {
             ColumnFamilyDescriptor::new("val_results", Options::default()),
             ColumnFamilyDescriptor::new("trade_jobs", Options::default()),
             ColumnFamilyDescriptor::new("trade_flags", Options::default()),
+            ColumnFamilyDescriptor::new("sell_jobs", Options::default()),
+            ColumnFamilyDescriptor::new("flags", Options::default()),
         ];
 
         let db = DB::open_cf_descriptors(&opts, path, cfs)?;
@@ -237,6 +290,7 @@ impl HotStore {
             db: Arc::new(db),
             drain_lock_val: Arc::new(Mutex::new(())),
             drain_lock_trade: Arc::new(Mutex::new(())),
+            drain_lock_sell: Arc::new(Mutex::new(())),
         })
     }
 
@@ -352,7 +406,7 @@ impl HotStore {
         self.get_json("val_results", &key)
     }
 
-    // ---------- Trade queue ----------
+    // ---------- Trade queue (BUY) ----------
 
     pub fn enqueue_trade_job(&self, chain: u64, job: &TradeJob) -> Result<()> {
         let key = keys::k_trade_job(chain, job.ts_ms, &job.pair);
@@ -382,4 +436,55 @@ impl HotStore {
         self.db.delete_cf(&cf, key.as_bytes())?;
         Ok(())
     }
+
+    // ---------- Sell queue (handoff from BUY) ----------
+    pub fn enqueue_sell_job(&self, chain: u64, job: &SellJob) -> Result<()> {
+        let key = keys::k_sell_job(chain, job.ts_ms, &job.pair);
+        self.put_json("sell_jobs", &key, job)
+    }
+
+    pub fn drain_sell_jobs(&self, chain: u64, max_n: usize) -> Result<Vec<(String, SellJob)>> {
+        let _g = self.drain_lock_sell.lock();
+        let prefix = keys::pfx_sell_job(chain);
+        let mut out = Vec::with_capacity(max_n);
+        let mode = IteratorMode::From(prefix.as_bytes(), Direction::Forward);
+        let cf = self.db.cf_handle("sell_jobs").context("cf sell_jobs")?;
+        let iter = self.db.iterator_cf(&cf, mode);
+        for item in iter {
+            let (k, v) = item?;
+            let ks = String::from_utf8_lossy(&k).into_owned();
+            if !ks.starts_with(&prefix) { break; }
+            let job: SellJob = serde_json::from_slice(&v)?;
+            out.push((ks, job));
+            if out.len() >= max_n { break; }
+        }
+        Ok(out)
+    }
+
+    pub fn ack_sell_job(&self, key: &str) -> Result<()> {
+        let cf = self.db.cf_handle("sell_jobs").context("cf sell_jobs")?;
+        self.db.delete_cf(&cf, key.as_bytes())?;
+        Ok(())
+    }
+
+    // ---------- Trade sent flags (idempotency) ----------
+
+    /// New, extended idempotency marker: includes side and optional tag (e.g. entry tx).
+    /// Stored in "flags" CF.
+    pub fn mark_trade_sent_if_new_ext(
+        &self,
+        chain: u64,
+        pair: Address,
+        side: &str,
+        tag_hex: Option<&str>,
+    ) -> Result<bool> {
+        let k = keys::k_trade_sent(chain, &pair, side, tag_hex);
+        self.put_if_absent("flags", &k, b"1")
+    }
+
+    /// Backward-compatible helper for older BUY paths (marks BUY without tag).
+    pub fn mark_trade_sent_if_new(&self, chain: u64, pair: Address) -> Result<bool> {
+        self.mark_trade_sent_if_new_ext(chain, pair, "BUY", None)
+    }
+
 }

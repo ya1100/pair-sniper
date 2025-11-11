@@ -1,7 +1,9 @@
-
 use anyhow::{Context, Result};
 use alloy_primitives::{Address, B256, U256};
 use sqlx::{PgPool, postgres::PgPoolOptions};
+use sqlx::types::BigDecimal;
+use std::str::FromStr;
+
 
 #[derive(Clone)]
 pub struct Analytics {
@@ -9,7 +11,6 @@ pub struct Analytics {
 }
 
 impl Analytics {
-    /// Connect using DATABASE_URL from environment
     pub async fn connect_from_env() -> Result<Self> {
         let url = std::env::var("DATABASE_URL")
             .context("DATABASE_URL environment variable is required")?;
@@ -28,7 +29,6 @@ impl Analytics {
         Ok(Self { pool })
     }
 
-    /// Get the underlying pool for advanced queries
     pub fn pool(&self) -> &PgPool {
         &self.pool
     }
@@ -44,155 +44,141 @@ impl Analytics {
         format!("{h:x}")
     }
 
-    /// Insert a new trade transaction
-    pub async fn insert_trade_tx(
-        &self,
-        ts_ms: i128,
-        chain_id: u64,
-        tx_hash: B256,
-        pair: Address,
-        token: Address,
-        side: &str,
-        amount_in_wei: U256,
-        min_out_wei: U256,
-    ) -> Result<()> {
-        sqlx::query!(
-            r#"
-            INSERT INTO trade_tx
-              (tx_hash, ts_ms, chain_id, pair, token, side, amount_in_wei, min_out_wei)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-            ON CONFLICT (tx_hash) DO UPDATE SET
-              ts_ms = EXCLUDED.ts_ms
-            "#,
-            Self::b256_hex(tx_hash),
-            ts_ms as i64,
-            chain_id as i64,
-            Self::addr_hex(pair),
-            Self::addr_hex(token),
-            side,
-            amount_in_wei.to_string(),
-            min_out_wei.to_string(),
-        )
-            .execute(&self.pool)
-            .await
-            .context("insert_trade_tx failed")?;
-        Ok(())
+    #[inline]
+    fn bd9(v: f64) -> BigDecimal {
+        // 9 decimal places (e.g., ETH amounts)
+        BigDecimal::from_str(&format!("{:.9}", v)).unwrap_or_else(|_| BigDecimal::from(0))
     }
 
-    /// Insert trade fill/receipt data
-    pub async fn insert_trade_fill(
-        &self,
-        ts_ms: i128,
-        tx_hash: B256,
-        block_number: Option<u64>,
-        success: bool,
-        gas_used: Option<u64>,
-        amount_out_wei: Option<U256>,
-    ) -> Result<()> {
-        sqlx::query!(
-            r#"
-            INSERT INTO trade_fill
-              (tx_hash, ts_ms, block_number, success, gas_used, amount_out_wei)
-            VALUES ($1, $2, $3, $4, $5, $6)
-            ON CONFLICT (tx_hash) DO UPDATE SET
-              ts_ms = EXCLUDED.ts_ms,
-              block_number = EXCLUDED.block_number,
-              success = EXCLUDED.success,
-              gas_used = EXCLUDED.gas_used,
-              amount_out_wei = EXCLUDED.amount_out_wei
-            "#,
-            Self::b256_hex(tx_hash),
-            ts_ms as i64,
-            block_number.map(|v| v as i64),
-            success,
-            gas_used.map(|v| v as i64),
-            amount_out_wei.map(|v| v.to_string()),
-        )
-            .execute(&self.pool)
-            .await
-            .context("insert_trade_fill failed")?;
-        Ok(())
+    #[inline]
+    fn bd4(v: f64) -> BigDecimal {
+        // 4 decimal places (e.g., percentages)
+        BigDecimal::from_str(&format!("{:.4}", v)).unwrap_or_else(|_| BigDecimal::from(0))
     }
 
-    /// Open a new position or update existing
-    pub async fn upsert_position_open(
+    pub async fn insert_complete_trade(
         &self,
         chain_id: u64,
         token: Address,
         pair: Address,
-        entry_ts_ms: i128,
-        entry_tx: B256,
-        size_in_wei: U256,
+        buy_tx: B256,
+        buy_ts_ms: i128,
+        buy_block: Option<u64>,
+        buy_eth_in: U256,
+        buy_tokens_out: Option<U256>,
+        buy_gas_used: Option<u64>,
+        sell_tx: B256,
+        sell_ts_ms: i128,
+        sell_block: Option<u64>,
+        sell_tokens_in: U256,
+        sell_eth_out: U256,
+        sell_gas_used: Option<u64>,
     ) -> Result<()> {
+        let buy_eth_amount_f = u256_to_f64(&buy_eth_in);
+        let sell_eth_amount_f = u256_to_f64(&sell_eth_out);
+        let token_amount_f = buy_tokens_out.map(|t| u256_to_f64(&t));
+
+        // Calculate hold duration
+        let hold_duration_ms = sell_ts_ms - buy_ts_ms;
+        let hold_duration_seconds = (hold_duration_ms / 1000) as i32;
+
+        // Calculate P&L
+        let gross_pnl_eth_f = sell_eth_amount_f - buy_eth_amount_f;
+        let gross_pnl_pct_f = if buy_eth_amount_f > 0.0 {
+            (gross_pnl_eth_f / buy_eth_amount_f) * 100.0
+        } else { 0.0 };
+
+        // Gas estimate (improve later with real gas price if available)
+        // Will enhance later with real gas price if available
+        let avg_gas_price_wei = 20_000_000_000u128; // 20 gwei
+        let buy_gas_cost_eth_f = buy_gas_used.unwrap_or(0) as f64 * avg_gas_price_wei as f64 / 1e18;
+        let sell_gas_cost_eth_f = sell_gas_used.unwrap_or(0) as f64 * avg_gas_price_wei as f64 / 1e18;
+        let total_gas_eth_f = buy_gas_cost_eth_f + sell_gas_cost_eth_f;
+
+        let net_pnl_eth_f = gross_pnl_eth_f - total_gas_eth_f;
+        let net_pnl_pct_f = if buy_eth_amount_f > 0.0 {
+            (net_pnl_eth_f / buy_eth_amount_f) * 100.0
+        } else { 0.0 };
+
+        // Convert to BigDecimal for DECIMAL/NUMERIC columns
+        let buy_eth_amount = Self::bd9(buy_eth_amount_f);
+        let sell_eth_amount = Self::bd9(sell_eth_amount_f);
+        let token_amount = token_amount_f.map(Self::bd9);
+
+        let gross_pnl_eth = Self::bd9(gross_pnl_eth_f);
+        let gross_pnl_pct = Self::bd4(gross_pnl_pct_f);
+        let total_gas_eth = Self::bd9(total_gas_eth_f);
+        let net_pnl_eth = Self::bd9(net_pnl_eth_f);
+        let net_pnl_pct = Self::bd4(net_pnl_pct_f);
+
         sqlx::query!(
-            r#"
-            INSERT INTO positions 
-              (token, pair, chain_id, entry_ts_ms, entry_tx, size_in_wei, open, entry_price_wei)
-            VALUES ($1, $2, $3, $4, $5, $6, TRUE, NULL)
-            ON CONFLICT (token) DO UPDATE SET
-              pair = EXCLUDED.pair,
-              chain_id = EXCLUDED.chain_id,
-              entry_ts_ms = EXCLUDED.entry_ts_ms,
-              entry_tx = EXCLUDED.entry_tx,
-              size_in_wei = EXCLUDED.size_in_wei,
-              open = TRUE
-            "#,
-            Self::addr_hex(token),
-            Self::addr_hex(pair),
-            chain_id as i64,
-            entry_ts_ms as i64,
-            Self::b256_hex(entry_tx),
-            size_in_wei.to_string(),
+        r#"
+        INSERT INTO completed_trades (
+            chain_id, token, pair,
+
+            buy_tx, buy_ts_ms, buy_block, buy_eth_in, buy_tokens_out, buy_gas_used,
+            sell_tx, sell_ts_ms, sell_block, sell_tokens_in, sell_eth_out, sell_gas_used,
+
+            buy_eth_amount, sell_eth_amount, token_amount,
+
+            gross_pnl_eth, gross_pnl_pct,
+            total_gas_eth, net_pnl_eth, net_pnl_pct,
+
+            hold_duration_ms, hold_duration_seconds,
+
+            trade_status
+        ) VALUES (
+            $1, $2, $3,
+            $4, $5, $6, $7, $8, $9,
+            $10, $11, $12, $13, $14, $15,
+            $16, $17, $18,
+            $19, $20,
+            $21, $22, $23,
+            $24, $25,
+            'completed'
         )
+        "#,
+        chain_id as i64,
+        Self::addr_hex(token),
+        Self::addr_hex(pair),
+
+        Self::b256_hex(buy_tx),
+        buy_ts_ms as i64,
+        buy_block.map(|v| v as i64),
+        buy_eth_in.to_string(),
+        buy_tokens_out.map(|v| v.to_string()),
+        buy_gas_used.map(|v| v as i64),
+
+        Self::b256_hex(sell_tx),
+        sell_ts_ms as i64,
+        sell_block.map(|v| v as i64),
+        sell_tokens_in.to_string(),
+        sell_eth_out.to_string(),
+        sell_gas_used.map(|v| v as i64),
+
+        buy_eth_amount,
+        sell_eth_amount,
+        token_amount,
+
+        gross_pnl_eth,
+        gross_pnl_pct,
+        total_gas_eth,
+        net_pnl_eth,
+        net_pnl_pct,
+
+        hold_duration_ms as i64,
+        hold_duration_seconds,
+    )
             .execute(&self.pool)
             .await
-            .context("upsert_position_open failed")?;
+            .context("insert_complete_trade failed")?;
+
         Ok(())
-    }
-
-    /// Close a position
-    pub async fn close_position(&self, token: Address) -> Result<()> {
-        sqlx::query!(
-            r#"UPDATE positions SET open = FALSE WHERE token = $1"#,
-            Self::addr_hex(token)
-        )
-            .execute(&self.pool)
-            .await
-            .context("close_position failed")?;
-        Ok(())
-    }
-
-    /// Get all open positions
-    pub async fn get_open_positions(&self) -> Result<Vec<OpenPosition>> {
-        let rows = sqlx::query!(
-            r#"
-            SELECT token, pair, chain_id, entry_ts_ms, size_in_wei, entry_price_wei
-            FROM positions
-            WHERE open = TRUE
-            ORDER BY entry_ts_ms DESC
-            "#
-        )
-            .fetch_all(&self.pool)
-            .await?;
-
-        Ok(rows.into_iter().map(|r| OpenPosition {
-            token: r.token,
-            pair: r.pair,
-            chain_id: r.chain_id as u64,
-            entry_ts_ms: r.entry_ts_ms as i128,
-            size_in_wei: r.size_in_wei,
-            entry_price_wei: r.entry_price_wei,
-        }).collect())
     }
 }
 
-/// Open position record
-#[derive(Debug, Clone)]
-pub struct OpenPosition {
-    pub token: String,
-    pub pair: String,
-    pub chain_id: u64,
-    pub entry_ts_ms: i128,
-    pub size_in_wei: String,
-    pub entry_price_wei: Option<String>,
+fn u256_to_f64(v: &U256) -> f64 {
+    let s = v.to_string();
+    let val: f64 = s.parse().unwrap_or(0.0);
+    val / 1e18
 }

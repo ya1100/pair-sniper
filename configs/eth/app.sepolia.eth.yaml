@@ -5,6 +5,7 @@ api:
   bind: "127.0.0.1:18090"
 
 watcher:
+  enabled: false
   candidate_ttl_secs: 1200   # 20 minutes
   gc_interval_secs: 5        # sweep expired candidates every 5s
   armed_ttl_secs: 600         # how long we keep a validated token armed
@@ -14,50 +15,63 @@ watcher:
 scanner:
   enabled: true
   confirmations: 0            # reorg buffer
-  min_liquidity_eth: 0
-  swap_window_blocks: 1       # 0 = same block; 1 = allow B+1
+  min_liquidity_eth: 0.0
+  swap_window_blocks: 5       # 0 = same block; 1 = allow B+1
   concurrency_checks: 6
   timeout_ms_check: 300
   log_http: *http  # endpoint for getLogs
   read_http: *http  # endpoint for on-chain reads
 
 validator:
-  enabled: true
-  timeout_ms: 1500          # per-token soft timeout
-  concurrency: 4            # max parallel validations
+  enabled: false
+  timeout_ms: 1500
+  concurrency: 4
   mode: "all"
-  basic:
-    enabled: false
-    rules:
-      require_symbol: true
-      require_name: true
-      decimals_min: 6
-      decimals_max: 18
-      supply_min: "1e6"
-      supply_max: "1e27"
-      deny_tokens: [ ]       # list of 0x… token addresses to always fail
-      allow_tokens: [ ]      # list of 0x… token addresses to always pass
-  advanced:
-    enabled: true
-    api: "https://api.honeypot.is/v2/IsHoneypot"
-    chain_id: 1               # if omitted, API will guess from liquidity; I recommend setting it
-    simulate_liquidity: false # requires chain_id (per docs)
-    force_simulate: false     # requires chain_id (per docs)
-    # optional: pass a known pair/pool address to reduce ambiguity:
-    # pair: "0x0000000000000000000000000000000000000000"
-    rules:
-      # max acceptable risk level from API (0–100).
-      # We PASS if risk_level <= score_max AND is_honeypot != true
-      score_max: 51
 
-      # decide what to do when simulation fails but we still get a honeypot decision
-      require_simulation_success: false
-    retry:
-      max_retries: 2          # total attempts = max_retries + 1
-      initial_delay_ms: 150   # first backoff
-      backoff_factor: 2.0     # delay *= factor each retry
-      jitter_ms: 100          # +/- random jitter added to each delay
-      retry_on_http: [ 429, 500, 502, 503, 504 ]  # which status codes to retry
+  hot:
+    disqualifiers:
+      proxy_detected: false
+      lp_owned_by_deployer: false
+      sell_simulation_fail: false
+      liquidity_too_low: false
+      price_impact_too_high: false
+
+    thresholds:
+      min_liquidity_eth: 0.0
+      max_price_impact_pct: 15
+      max_tax_pct: 30
+      warn_tax_pct: 20
+
+    weights:
+      owner_present_eoa: 25
+      owner_present_contract: 10
+      bytecode_tax_fee_pause: 15
+      router_not_allowlisted: 30
+      high_sell_tax: 30
+      medium_sell_tax: 15
+      max_tx_or_wallet: 20
+      deployer_high_supply: 20
+
+    bonuses:
+      owner_renounced: -30
+      lp_burned_dead: -60
+      multisig_owner: -15
+      healthy_liquidity: -10
+
+    decisions:
+      max_score_for_full_buy: 39
+      max_score_for_probe_buy: 59
+      reject_score: 60
+
+    probe_buy:
+      enabled: true
+      size_eth: 0.01
+      auto_sell_check: true
+
+    allowlist_routers:
+      - "0xE592427A0AEce92De3Edee1F18E0157C05861564"  # Uniswap V3
+      - "0x7a250d5630B4cF539739dF2C5dAcb4c659F2488D"  # Uniswap V2
+      - "0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45"  # Universal Router
 
 mempool:
   enabled: true
@@ -83,3 +97,23 @@ sniper:
   gas:
     max_fee_gwei: 80
     priority_fee_gwei: 3
+
+trader:
+  http_send: *http
+  private_key_env: "0x10ee40dc63cf362c4f0fa103ae25547a9e6dda8b79153e4639dc19417d69c1b3"
+  slippage_bps: 300
+  buy_amount_eth: 0.02
+  amount_eth_per_trade: 0.0007
+  gas_reserve_eth: 0.001
+  deadline_secs: 30
+  priority_fee_boost_pct: 50
+  use_private_tx: false
+  max_retries: 2
+  simulate_before_send: false
+  gas:
+    strategy: "aggressive"      # aggressive | fast | normal | custom
+    max_base_fee_gwei: 200.0    # Safety cap - never pay more than this
+    priority_fee_gwei: 5.0      # Tip for validators (used if strategy=custom)
+    base_fee_multiplier: 2.0    # Multiplier on current base fee (used if strategy=custom)
+    gas_limit: 250000           # 0 = auto-estimate, or set fixed (e.g., 250000)
+    gas_limit_buffer_pct: 0.15  # Add 15% buffer to estimation

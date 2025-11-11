@@ -1,8 +1,8 @@
-use alloy_primitives::{Address};
+use alloy_primitives::{Address, B256, U256};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, sync::Arc};
-use std::collections::VecDeque;
+use std::collections::{VecDeque};
 use time::OffsetDateTime;
 
 
@@ -23,11 +23,40 @@ pub struct Armed {
     pub expires_at: i128,  // ms
 }
 
+/// In-memory position tracking (hot path)
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HotPosition {
+    pub token: Address,
+    pub pair: Address,
+    pub chain_id: u64,
+
+    // Buy data
+    pub buy_tx: B256,
+    pub buy_ts_ms: i128,
+    pub buy_block: Option<u64>,
+    pub buy_eth_in: U256,
+    pub buy_tokens_out: Option<U256>,  // actual received (from receipt logs if needed)
+    pub buy_gas_used: Option<u64>,
+
+    // Sell data (filled when sell completes)
+    pub sell_tx: Option<B256>,
+    pub sell_ts_ms: Option<i128>,
+    pub sell_block: Option<u64>,
+    pub sell_tokens_in: Option<U256>,
+    pub sell_eth_out: Option<U256>,
+    pub sell_gas_used: Option<u64>,
+
+    // Status
+    pub open: bool,
+}
+
 #[derive(Default)]
 pub struct SharedStateInner {
     candidates: HashMap<Address, Candidate>, // key by pair address
     armed: HashMap<Address, Armed>,  // key by token address
-    imminent: VecDeque<Imminent>
+    imminent: VecDeque<Imminent>,
+    hot_positions: HashMap<Address, HotPosition>, // Active positions in memory (keyed by token address)
+
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -99,6 +128,63 @@ impl SharedState {
         let g = self.0.read();
         g.armed.contains_key(&token)
     }
+    pub fn open_position(&self, pos: HotPosition) {
+        let mut g = self.0.write();
+        g.hot_positions.insert(pos.token, pos);
+    }
+
+    pub fn close_position(
+        &self,
+        token: Address,
+        sell_tx: B256,
+        sell_ts_ms: i128,
+        sell_block: Option<u64>,
+        sell_tokens_in: U256,
+        sell_eth_out: U256,
+        sell_gas_used: Option<u64>,
+    ) -> Option<HotPosition> {
+        let mut g = self.0.write();
+        if let Some(pos) = g.hot_positions.get_mut(&token) {
+            pos.sell_tx = Some(sell_tx);
+            pos.sell_ts_ms = Some(sell_ts_ms);
+            pos.sell_block = sell_block;
+            pos.sell_tokens_in = Some(sell_tokens_in);
+            pos.sell_eth_out = Some(sell_eth_out);
+            pos.sell_gas_used = sell_gas_used;
+            pos.open = false;
+
+            // Return a clone for persistence
+            Some(pos.clone())
+        } else {
+            None
+        }
+    }
+
+    pub fn remove_position(&self, token: Address) -> Option<HotPosition> {
+        let mut g = self.0.write();
+        g.hot_positions.remove(&token)
+    }
+
+    pub fn get_position(&self, token: Address) -> Option<HotPosition> {
+        let g = self.0.read();
+        g.hot_positions.get(&token).cloned()
+    }
+    
+    pub fn list_open_positions(&self) -> Vec<HotPosition> {
+        let g = self.0.read();
+        g.hot_positions.values().filter(|p| p.open).cloned().collect()
+    }
+
+    pub fn list_closed_positions(&self) -> Vec<HotPosition> {
+        let g = self.0.read();
+        g.hot_positions.values().filter(|p| !p.open).cloned().collect()
+    }
+
+    pub fn open_position_count(&self) -> usize {
+        let g = self.0.read();
+        g.hot_positions.values().filter(|p| p.open).count()
+    }
+
 }
 
 pub fn now_ms() -> i128 {
