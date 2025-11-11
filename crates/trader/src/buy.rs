@@ -13,6 +13,8 @@ use crate::{TraderCfg, RoutersCfg, TraderDeps};
 use crate::gas::{GasOptimizer, GasParams};
 use storage_hot::{HotStore};
 use sniper_state::SharedState;
+use notification::{BuyInfo, TradeEvent};
+
 
 // --- Uniswap V2 ABI: just what we need ---
 abigen!(
@@ -82,7 +84,7 @@ fn now_ms_i128() -> i128 {
 ///
 /// Never allocate more than 10% of wallet balance.
 fn decide_buy_pct(
-    risk_level: Option<u32>,
+    risk_level: Option<i32>,
     is_honeypot: Option<bool>,
     simulation_success: Option<bool>,
     require_simulation: bool,
@@ -94,19 +96,21 @@ fn decide_buy_pct(
         return None;
     }
     match risk_level {
-        Some(0) => Some(0.01),
-        Some(1..=19) => Some(0.001),
-        Some(20..=59) => Some(0.01),
-        Some(60..=79) => Some(0.01),
-        Some(80..=89) => Some(0.001),
-        Some(90..=100) => None,
-        _ => None,
+        Some(score) if score <= -50 => Some(0.15),  // 15% - excellent (multiple bonuses)
+        Some(score) if score <= -20 => Some(0.10),  // 10% - very good
+        Some(score) if score <= 0 => Some(0.07),    // 7% - good
+        Some(score) if score <= 20 => Some(0.05),   // 5% - acceptable
+        Some(score) if score <= 40 => Some(0.03),   // 3% - caution
+        Some(score) if score <= 60 => Some(0.02),   // 2% - high risk
+        Some(score) if score <= 80 => Some(0.01),   // 1% - very high risk
+        Some(_) => None,                             // skip - too risky (> 80)
+        None => Some(0.01),                          // 2% - unknown (conservative)
     }
 }
 
 /// Decide buy amount in ETH based on risk, liquidity, and wallet balance
 fn decide_buy_amount(
-    risk_level: Option<u32>,
+    risk_level: Option<i32>,
     is_honeypot: Option<bool>,
     simulation_success: Option<bool>,
     require_simulation: bool,
@@ -114,12 +118,32 @@ fn decide_buy_amount(
     spendable_eth: f64,
 ) -> Option<f64> {
     let pct = decide_buy_pct(risk_level, is_honeypot, simulation_success, require_simulation)?;
+
+    let mut buy_amount = spendable_eth * pct;
+
+    // Adjust for low liquidity pools (reduce size to avoid excessive slippage)
     if let Some(liq) = liquidity_eth {
-        if liq < 3.0 {
-            return Some(0.005_f64.min(spendable_eth));
+        if liq < 1.0 {
+            // Very low liquidity: use minimum viable amount
+            buy_amount = buy_amount.min(0.005);
+        } else if liq < 3.0 {
+            // Low liquidity: cap at 1% of liquidity or calculated amount
+            buy_amount = buy_amount.min(liq * 0.01);
+        } else if liq < 10.0 {
+            // Medium liquidity: cap at 2% of liquidity or calculated amount
+            buy_amount = buy_amount.min(liq * 0.02);
         }
+        // For liquidity >= 10 ETH, use full calculated percentage
     }
-    Some(spendable_eth * pct)
+
+    Some(buy_amount)
+
+    // if let Some(liq) = liquidity_eth {
+    //     if liq < 3.0 {
+    //         return Some(0.005_f64.min(spendable_eth));
+    //     }
+    // }
+    // Some(spendable_eth * pct)
 }
 
 /// Convert wei -> ETH as f64 (for sizing/logging only).
@@ -148,7 +172,7 @@ pub async fn start_buy_worker(
     cfg: TraderCfg,
     routers: RoutersCfg,
     hot: Arc<HotStore>,
-    _deps: TraderDeps,
+    deps: TraderDeps,
     state: SharedState
 ) -> Result<()> {
     let pk_hex: String = cfg.private_key_env.parse()
@@ -362,14 +386,45 @@ pub async fn start_buy_worker(
                 }
             };
 
+            // Allow job to override with explicit amount (still capped by spendable)
             let mut final_buy_eth = if let Some(explicit) = job.buy_amount_eth {
+                info!(
+                    calculated_eth=buy_eth,
+                    explicit_eth=explicit,
+                    "buy-worker: using explicit buy amount from job"
+                );
                 explicit.min(spendable_eth)
             } else {
                 buy_eth
             };
 
-            let cap25 = bal_eth * 0.25;
-            final_buy_eth = final_buy_eth.min(cap25).max(0.0);
+            // let cap25 = bal_eth * 0.25;
+            // final_buy_eth = final_buy_eth.min(cap25).max(0.0);
+
+            // Safety cap: never spend more than 20% of total balance in a single trade
+            // This protects against edge cases even with percentage-based sizing
+            let safety_cap = bal_eth * 0.20;
+            if final_buy_eth > safety_cap {
+                warn!(
+                    calculated=final_buy_eth,
+                    capped_to=safety_cap,
+                    "buy-worker: applying 20% safety cap"
+                );
+                final_buy_eth = safety_cap;
+            }
+
+            // Minimum viable trade size (avoid dust trades) -- update in prod
+            // let min_trade_size = 0.001; // 0.001 ETH minimum
+            // if final_buy_eth < min_trade_size {
+            //     warn!(
+            //         calculated=final_buy_eth,
+            //         min_required=min_trade_size,
+            //         "buy-worker: trade size below minimum, skipping"
+            //     );
+            //     let _ = hot.ack_trade_job(&key);
+            //     continue;
+            // }
+
 
             if final_buy_eth <= 0.0 {
                 warn!("buy-worker: computed buy_eth <= 0, skipping");
@@ -471,10 +526,22 @@ pub async fn start_buy_worker(
             let tx_request = gas_optimizer.apply_to_transaction(tx_request, &gas_params_with_limit);
 
             info!(
+                pair=?job.pair,
+                token=?job.token,
+                wallet_balance_eth=bal_eth,
+                spendable_eth=spendable_eth,
+                calculated_pct=buy_eth/spendable_eth*100.0,
+                final_buy_eth=final_buy_eth,
+                risk_score=?risk_level,  // Will now show negative values correctly
+                liq_eth=?liq_eth,
+                "buy-worker: final buy amount determined"
+            );
+
+            info!(
                 gas_limit = gas_limit.as_u64(),
                 max_fee_gwei = crate::gas::wei_to_gwei(gas_params_with_limit.max_fee_per_gas),
                 priority_fee_gwei = crate::gas::wei_to_gwei(gas_params_with_limit.max_priority_fee_per_gas),
-                "trader: sending transaction"
+                "buy-worker: sending transaction"
             );
 
             match client.send_transaction(tx_request, None).await {
@@ -503,10 +570,56 @@ pub async fn start_buy_worker(
 
                     let success = receipt.status.map(|s| s.as_u64() == 1).unwrap_or(false);
 
-                    if !success {
+                    if success {
+                        info!(?tx_hash, "buy-worker: buy completed successfully");
+
+                        // Calculate gas used in ETH
+                        let gas_used_eth = receipt.gas_used.map(|g| {
+                            let gas_price = receipt.effective_gas_price.unwrap_or_else(|| {
+                                gas_params.max_fee_per_gas.into()
+                            });
+                            wei_to_eth(g * gas_price)
+                        });
+
+                        // Get expected tokens (you may need to adjust based on your actual code)
+                        // let expected_tokens = amounts_out.last().map(|v| v.to_string());
+
+                        let expected_tokens = amounts_out.last().map(|v| {
+                            let raw = v.to_string();
+                            // If the number is huge, it's likely in wei units
+                            // Try to format it better
+                            if let Ok(parsed) = raw.parse::<f64>() {
+                                if parsed >= 1e18 {
+                                    // Likely raw wei, convert to human readable
+                                    format!("{:.2}", parsed / 1e18)
+                                } else {
+                                    format!("{:.2}", parsed)
+                                }
+                            } else {
+                                raw
+                            }
+                        });
+
+                        // Send buy notification
+                        if let Some(notifier) = &deps.notifier {
+                            notifier.notify(TradeEvent::BuyExecuted(BuyInfo {
+                                token_address: format!("{:?}", job.token),
+                                pair_address: format!("{:?}", job.pair),
+                                amount_eth: final_buy_eth,
+                                expected_tokens,
+                                gas_used_eth,
+                                tx_hash: format!("{:?}", tx_hash),
+                                timestamp_ms: now_ms_i128() as i64,
+                            }));
+                        }
+                    } else {
                         warn!(?tx_hash, "buy-worker: tx reverted");
-                        continue;
                     }
+
+                    // if !success {
+                    //     warn!(?tx_hash, "buy-worker: tx reverted");
+                    //     continue;
+                    // }
 
                     // Get the actual token balance we received
                     let token_contract = IERC20::new(alloy_to_h160(job.token), client.clone());
@@ -549,7 +662,6 @@ pub async fn start_buy_worker(
                         tokens_received=?token_balance,
                         "buy-worker: position opened in memory"
                     );
-
 
                     info!(?tx_hash, success=receipt.status.map(|s| s.as_u64() == 1).unwrap_or(false), "buy-worker: buy completed");
                 }

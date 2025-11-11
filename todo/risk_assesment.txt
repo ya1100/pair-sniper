@@ -1,0 +1,35 @@
+## Summary for Different Risk Scores:
+
+| Risk Score | Allocation | Amount (from 0.099 ETH) | USD Value |
+| --- | --- | --- | --- |
+| 0-19 | 10% | 0.0099 ETH | ~$9.90 |
+| 20-39 | 5% | 0.00495 ETH | ~$4.95 |
+| 40-59 | 3% | 0.00297 ETH | ~$2.97 |
+| 60-79 | 2% | 0.00198 ETH | ~$1.98 |
+| 80-89 | 1% | 0.00099 ETH | ~$0.99 |
+| 90+ | SKIP | 0 ETH | $0 |
+
+## Now Your Example Works Correctly:
+**Scenario:**
+- Wallet: 0.1 ETH ($100)
+- Liquidity: 3.1 ETH
+- Risk score: **-10** (good token)
+
+### Calculation:
+1. **Spendable**: 0.099 ETH (0.1 - 0.001 reserve)
+2. **Risk -10 → 7% allocation** (falls in -19 to 0 range)
+3. **Base amount**: 0.099 × 0.07 = **0.00693 ETH**
+4. **Liquidity check**: 3.1 < 10, so cap at 3.1 × 0.02 = 0.062 ETH
+5. **Final**: min(0.00693, 0.062) = **0.00693 ETH** (~$6.93)
+6. **Safety cap**: 0.1 × 0.20 = 0.02 ETH (passes ✅)
+
+**Result: You spend 0.00693 ETH (~$6.93) = 7% of spendable balance**
+## Summary:
+✅ **Lower scores = BETTER tokens = BIGGER allocations**
+- Score -100: Spend up to 15% (best possible)
+- Score -10: Spend 7% (good)
+- Score 0: Spend 7% (neutral)
+- Score 30: Spend 3% (risky)
+- Score 90: SKIP (too risky)
+
+This makes much more sense with your validation logic!

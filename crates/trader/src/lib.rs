@@ -46,7 +46,9 @@ pub struct RoutersCfg {
 #[derive(Clone)]
 pub struct TraderDeps {
     pub analytics: std::sync::Arc<storage_analytics::Analytics>,
+    pub notifier: Option<std::sync::Arc<notification::NotificationService>>,
 }
+
 
 /// Start the trader worker loop.
 pub async fn start_worker(

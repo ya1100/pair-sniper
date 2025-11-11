@@ -15,7 +15,7 @@ watcher:
 scanner:
   enabled: true
   confirmations: 0            # reorg buffer
-  min_liquidity_eth: 0.0001
+  min_liquidity_eth: 4.0
   swap_window_blocks: 5       # 0 = same block; 1 = allow B+1
   concurrency_checks: 6
   timeout_ms_check: 300
@@ -30,14 +30,14 @@ validator:
 
   hot:
     disqualifiers:
-      proxy_detected: false
-      lp_owned_by_deployer: false
-      sell_simulation_fail: false
-      liquidity_too_low: false
-      price_impact_too_high: false
+      proxy_detected: true
+      lp_owned_by_deployer: true
+      sell_simulation_fail: true
+      liquidity_too_low: true
+      price_impact_too_high: true
 
     thresholds:
-      min_liquidity_eth: 0.0
+      min_liquidity_eth: 4.0
       max_price_impact_pct: 15
       max_tax_pct: 30
       warn_tax_pct: 20
@@ -56,7 +56,7 @@ validator:
       owner_renounced: -30
       lp_burned_dead: -60
       multisig_owner: -15
-      healthy_liquidity: -10
+      healthy_liquidity: -15
 
     decisions:
       max_score_for_full_buy: 39
@@ -100,23 +100,23 @@ sniper:
 
 trader:
   http_send: *http
-  private_key_env: "0x92a7cbb68b939dc7c1a0bb011964305bff33dd1b224ad85d875a0d6c32e87409"
+  private_key_env: "0x43c8d57846fb358b3a5528f13f0883b0d17a53948cf3b318d7b7b1d0dd580ffe"
   slippage_bps: 300
   buy_amount_eth: 0.002
   amount_eth_per_trade: 0.0007
-  gas_reserve_eth: 0.001
+  gas_reserve_eth: 0.01
   deadline_secs: 30
   priority_fee_boost_pct: 50
   use_private_tx: false
   max_retries: 2
   simulate_before_send: false
-  whitelist_enabled: true
+  whitelist_enabled: false
   whitelisted_tokens:
-    - "0x8d1FeC4adc1b6f75e4C9E297Bb95cCA8B4d2E8c4"
-    - "0x1D8031f705F0eF6c05c56C09530D76Fb19d28AE9"
+    - "0x24A9BFd7D712b28813083606b77B3D3fd1E4DA23"
+    - "0xEA187c39ED3e49A4d2d438f3FbbCB575151b58f1"
   gas:
-    strategy: "normal"      # aggressive | fast | normal | custom
-    max_base_fee_gwei: 200.0    # Safety cap - never pay more than this
+    strategy: "fast"      # aggressive | fast | normal | custom
+    max_base_fee_gwei: 100.0    # Safety cap - never pay more than this
     priority_fee_gwei: 5.0      # Tip for validators (used if strategy=custom)
     base_fee_multiplier: 2.0    # Multiplier on current base fee (used if strategy=custom)
     gas_limit: 250000           # 0 = auto-estimate, or set fixed (e.g., 250000)
@@ -128,5 +128,13 @@ position_manager:
   poll_interval_ms: 5000        # Check every 5 seconds
   max_concurrency: 10           # Evaluate up to 10 positions in parallel
   quote_eth: 0.001              # Use 0.001 ETH for price quotes (small to minimize impact)
-  tp_pct: 0.10                  # Take profit at 10%
-  max_hold_time_secs: 120       # Force sell after 2 minutes (120 seconds)
+  tp_pct: 0.50                  # Take profit at 30%
+  max_hold_time_secs: 200       # Force sell after 2 minutes (120 seconds)
+
+notification:
+  telegram:
+    enabled: true
+    bot_token: "8552301365:AAE2ahoCR8Y1R5pFOM382V_vGcntKykjUYQ"
+    chat_id: "5974113682"
+    retry_attempts: 3
+    timeout_secs: 5

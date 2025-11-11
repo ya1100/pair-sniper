@@ -9,7 +9,7 @@ use ethers::{
     prelude::*,
     types::U256 as EU256,
 };
-
+use notification::{SellInfo, TradeEvent};
 use crate::{TraderCfg, RoutersCfg, TraderDeps};
 use crate::gas::{GasOptimizer, GasParams};
 use storage_hot::{HotStore};
@@ -335,7 +335,6 @@ pub async fn start_sell_worker(
                     };
 
                     // In the sell worker, fix the close_position call:
-
                     let success = receipt.status.map(|s| s.as_u64() == 1).unwrap_or(false);
 
                     if !success {
@@ -390,6 +389,113 @@ pub async fn start_sell_worker(
                             // Don't remove from memory if DB write fails
                             continue;
                         }
+
+                        // Calculate profit metrics for notification
+                        // let entry_eth = u256_to_f64(&closed_pos.buy_eth_in);
+                        // let exit_eth = u256_to_f64(&closed_pos.sell_eth_out);
+
+                        // let entry_eth = u256_to_f64(&closed_pos.buy_eth_in);
+                        // let exit_eth = u256_to_f64(&closed_pos.sell_eth_out);
+
+
+                        // if let Some(eth_out) = &closed_pos.sell_eth_out {
+                        //     let exit_eth = u256_to_f64(eth_out);
+                        // } else {
+                        //     // handle missing value (e.g. skip or log)
+                        // }
+
+
+                        // let entry_eth = closed_pos.buy_eth_in;
+                        // let exit_eth = wei_to_eth(ethers_u256_to_alloy(eth_out_estimate));
+                        // let exit_eth = wei_to_eth(eth_out_estimate);
+                        // let profit_eth = exit_eth - entry_eth;
+
+
+                        // let profit_eth = closed_pos.sell_eth_out.as_ref().map(u256_to_f64).unwrap_or(0.0) - closed_pos.buy_eth_in as f64;
+                        // let profit_eth = closed_pos.sell_eth_out.as_ref().map(u256_to_f64).unwrap_or(0.0) - closed_pos.buy_eth_in.as_ref().map(u256_to_f64).unwrap_or(0.0);
+
+                        let profit_eth =
+                            closed_pos
+                                .sell_eth_out
+                                .as_ref()
+                                .map(u256_to_f64)
+                                .unwrap_or(0.0)
+                                - u256_to_f64(&closed_pos.buy_eth_in);
+
+                        let profit_percent = if closed_pos.buy_eth_in.is_zero() {
+                            0.0
+                        } else {
+                            (profit_eth / u256_to_f64(&closed_pos.buy_eth_in)) * 100.0
+                        };
+
+
+                        // let hold_duration_secs = if let Some(sell_ts) = closed_pos.sell_ts_ms {
+                        //     sell_ts - closed_pos.buy_ts_ms
+                        // } else {
+                        //     0
+                        // } as u64;
+
+
+                        // let buy_eth_amount_f = u256_to_f64(&buy_eth_in);
+                        // let sell_eth_amount_f = u256_to_f64(&sell_eth_out);
+                        // let token_amount_f = buy_tokens_out.map(|t| u256_to_f64(&t));
+                        //
+                        // // Calculate hold duration
+                        // let hold_duration_ms = sell_ts_ms - buy_ts_ms;
+                        // let hold_duration_seconds = (hold_duration_ms / 1000) as i32;
+                        //
+                        // // Calculate P&L
+                        // let gross_pnl_eth_f = sell_eth_amount_f - buy_eth_amount_f;
+                        // let gross_pnl_pct_f = if buy_eth_amount_f > 0.0 {
+                        //     (gross_pnl_eth_f / buy_eth_amount_f) * 100.0
+                        // } else { 0.0 };
+
+                        // Calculate hold duration
+                        // let hold_duration_secs = if let Some(entry_ts) = closed_pos.buy_ts_ms {
+                        //     let duration_ms = closed_pos.sell_ts_ms.unwrap_or(now_ms_i128()) - entry_ts;
+                        //     (duration_ms / 1000).max(0) as u64
+                        // } else {
+                        //     0
+                        // };
+
+                        // let hold_duration_ms = closed_pos.sell_ts_ms - closed_pos.buy_ts_ms;
+                        // let hold_duration_secs = (hold_duration_ms / 1000) as u64;
+
+                        let hold_duration_secs = if let Some(sell_ts) = closed_pos.sell_ts_ms {
+                            sell_ts - closed_pos.buy_ts_ms
+                        } else {
+                            0
+                        } as u64;
+
+
+                        // if let Some(notifier) = &deps.notifier {
+                        //     notifier.notify(TradeEvent::SellCompleted(SellInfo {
+                        //         token_address: format!("{:?}", job.token),
+                        //         pair_address: format!("{:?}", job.pair),
+                        //         tokens_sold: amount_in.to_string(),
+                        //         eth_received: closed_pos.sell_eth_out.as_ref().map(u256_to_f64).unwrap_or(0.0),
+                        //         profit_eth,
+                        //         profit_percent,
+                        //         hold_duration_secs,
+                        //         tx_hash: format!("{:?}", tx_hash),
+                        //         timestamp_ms: now_ms_i128() as i64,
+                        //     }));
+                        // }
+
+                        if let Some(notifier) = &deps.notifier {
+                            notifier.notify(TradeEvent::SellCompleted(SellInfo {
+                                token_address: format!("{:?}", job.token),
+                                pair_address: format!("{:?}", job.pair),
+                                tokens_sold: amount_in.to_string(),
+                                eth_received: closed_pos.sell_eth_out.as_ref().map(u256_to_f64).unwrap_or(0.0),
+                                profit_eth,
+                                profit_percent,
+                                hold_duration_secs,
+                                tx_hash: format!("{:?}", tx_hash),
+                                timestamp_ms: now_ms_i128() as i64,
+                            }));
+                        }
+
 
                         // Successfully persisted, remove from memory
                         state.remove_position(job.token);
@@ -452,3 +558,25 @@ async fn persist_complete_trade(
 
     Ok(())
 }
+
+
+// helper funtions
+// fn wei_to_eth(wei: EU256) -> f64 {
+//     let base = 1_000_000_000_000_000_000u128;
+//     let hi = (wei / EU256::from(base)).as_u128() as f64;
+//     let lo = (wei % EU256::from(base)).as_u128() as f64 / base as f64;
+//     hi + lo
+// }
+
+fn u256_to_f64(v: &alloy_primitives::U256) -> f64 {
+    let s = v.to_string();
+    let val: f64 = s.parse().unwrap_or(0.0);
+    val / 1e18
+}
+
+// fn u256_to_f64(opt_value: &Option<U256>) -> f64 {
+//     match opt_value {
+//         Some(value) => value.to::<f64>(), // adjust conversion logic as needed
+//         None => 0.0,
+//     }
+// }

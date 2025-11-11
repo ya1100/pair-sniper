@@ -9,6 +9,7 @@ use sniper_state::SharedState;
 use sniper_block_scanner as block_scanner;
 use sniper_watcher as watcher;
 use validator::start_validator_worker;
+use sniper_notification::NotificationService;
 
 use sniper_trader::{
     start_buy_worker,
@@ -50,6 +51,18 @@ async fn main() -> Result<()> {
         .parse()
         .map_err(|e| anyhow::anyhow!("Failed to parse Uniswap V2 router address: {}", e))?;
 
+    // let notifier = if let Some(notification_config) = app_cfg.notification {
+    //     Some(Arc::new(NotificationService::new(notification_config)?))
+    // } else {
+    //     None
+    // };
+
+    let notifier = if let Some(ref notification_config) = app_cfg.notification {
+        Some(Arc::new(NotificationService::new(notification_config.clone())?))
+    } else {
+        None
+    };
+    
     info!(
         chain_id = app_cfg.chain_id,
         ws = %app_cfg.ws,
@@ -150,7 +163,10 @@ async fn main() -> Result<()> {
         uniswap_v2_router02: univ2_router_addr,
     };
 
-    let trader_deps = sniper_trader::TraderDeps { analytics: analytics.clone() };
+    let trader_deps = sniper_trader::TraderDeps {
+        analytics: analytics.clone(),
+        notifier
+    };
 
     let buy_task = {
         let hot = hot_store.clone();
