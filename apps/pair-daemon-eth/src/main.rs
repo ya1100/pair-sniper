@@ -1,7 +1,7 @@
 use anyhow::Result;
 use std::sync::Arc;
 use alloy_primitives::Address;
-use tracing::{info, warn};
+use tracing::{info, warn, error};
 
 use sniper_config::{load_chain_cfg, load_routers_cfg};
 use sniper_state::SharedState;
@@ -9,11 +9,18 @@ use sniper_state::SharedState;
 use sniper_block_scanner as block_scanner;
 use sniper_watcher as watcher;
 use validator::start_validator_worker;
-use sniper_trader::{start_worker as start_trader_worker, TraderCfg, RoutersCfg, GasCfg};
+
+use sniper_trader::{
+    start_buy_worker,
+    start_sell_worker,
+    start_position_manager,
+    TraderCfg, GasCfg, RoutersCfg,
+    PositionManagerCfg,
+    Deps as PMDeps,
+};
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    // Initialize tracing
     tracing_subscriber::fmt()
         .with_env_filter(
             std::env::var("RUST_LOG").unwrap_or_else(|_| "info".to_string())
@@ -22,8 +29,8 @@ async fn main() -> Result<()> {
 
     info!("🚀 pair-daemon-eth starting (combined scanner + watcher)");
 
-    // Load configuration
     // let app_cfg = load_chain_cfg("configs/eth/app.sepolia.eth.yaml")?;
+    // let routers_cfg = load_routers_cfg("configs/eth/routers.sepolia.yaml")?;
     let app_cfg = load_chain_cfg("configs/eth/app.mainnet.eth.yaml")?;
     let routers_cfg = load_routers_cfg("configs/eth/routers.mainnet.yaml")?;
 
@@ -43,10 +50,6 @@ async fn main() -> Result<()> {
         .parse()
         .map_err(|e| anyhow::anyhow!("Failed to parse Uniswap V2 router address: {}", e))?;
 
-    let univ3_factory_addr: Address = routers_cfg.uniswap_v3.factory
-        .parse()
-        .map_err(|e| anyhow::anyhow!("Failed to parse Uniswap V3 factory address: {}", e))?;
-
     info!(
         chain_id = app_cfg.chain_id,
         ws = %app_cfg.ws,
@@ -54,17 +57,13 @@ async fn main() -> Result<()> {
         "daemon configuration loaded"
     );
 
-    // Create shared state (in-memory candidates, armed tokens, etc.)
     let shared_state = SharedState::new();
 
-    // Connect to analytics database (migrations should be run separately)
     let analytics = Arc::new(storage_analytics::Analytics::connect_from_env().await?);
     info!("analytics: connected to postgres");
 
-    // API (in-memory views)
     api::start_server(app_cfg.api.bind.clone(), shared_state.clone()).await?;
 
-    // Create hot storage (shared validation queue)
     let hot_store = Arc::new(storage_hot::HotStore::new_default()?);
     info!("hot storage opened at: data/");
 
@@ -122,76 +121,121 @@ async fn main() -> Result<()> {
         })
     };
 
-    // Start trader worker
-    let trader_task = {
-        let cfg = app_cfg.clone();
+    // Build shared trader config and routers
+    let gas_config = GasCfg {
+        strategy: app_cfg.trader.gas.strategy.clone(),
+        max_base_fee_gwei: app_cfg.trader.gas.max_base_fee_gwei,
+        priority_fee_gwei: app_cfg.trader.gas.priority_fee_gwei,
+        base_fee_multiplier: app_cfg.trader.gas.base_fee_multiplier,
+        gas_limit: app_cfg.trader.gas.gas_limit,
+        gas_limit_buffer_pct: app_cfg.trader.gas.gas_limit_buffer_pct,
+    };
+
+    let trader_cfg = TraderCfg {
+        http_send: app_cfg.http.clone(),
+        private_key_env: app_cfg.trader.private_key_env.clone(),
+        slippage_bps: app_cfg.trader.slippage_bps,
+        buy_amount_eth: app_cfg.trader.buy_amount_eth,
+        deadline_secs: app_cfg.trader.deadline_secs,
+        max_retries: app_cfg.trader.max_retries,
+        gas_reserve_eth: app_cfg.trader.gas_reserve_eth,
+        amount_eth_per_trade: app_cfg.trader.amount_eth_per_trade,
+        whitelist_enabled: app_cfg.trader.whitelist_enabled,
+        whitelisted_tokens: app_cfg.trader.whitelisted_tokens,
+        gas: gas_config.clone(),
+    };
+
+    let router_cfg = RoutersCfg {
+        weth: weth_addr,
+        uniswap_v2_router02: univ2_router_addr,
+    };
+
+    let trader_deps = sniper_trader::TraderDeps { analytics: analytics.clone() };
+
+    let buy_task = {
         let hot = hot_store.clone();
-        let trader_deps = sniper_trader::TraderDeps { analytics: analytics.clone() };
+        let cfg = trader_cfg.clone();
+        let routers = router_cfg.clone();
+        let deps = trader_deps.clone();
+        let state_clone = shared_state.clone();
+        let chain_id = app_cfg.chain_id;
 
         tokio::spawn(async move {
-            info!("starting trader worker...");
-
-            // Convert config GasCfg to trader GasCfg
-            let gas_config = GasCfg {
-                strategy: cfg.trader.gas.strategy.clone(),
-                max_base_fee_gwei: cfg.trader.gas.max_base_fee_gwei,
-                priority_fee_gwei: cfg.trader.gas.priority_fee_gwei,
-                base_fee_multiplier: cfg.trader.gas.base_fee_multiplier,
-                gas_limit: cfg.trader.gas.gas_limit,
-                gas_limit_buffer_pct: cfg.trader.gas.gas_limit_buffer_pct,
-            };
-
-            let trader_cfg = TraderCfg {
-                http_send: cfg.http.clone(),
-                private_key_env: cfg.trader.private_key_env.clone(),
-                slippage_bps: cfg.trader.slippage_bps,
-                buy_amount_eth: cfg.trader.buy_amount_eth,
-                deadline_secs: cfg.trader.deadline_secs,
-                max_retries: cfg.trader.max_retries,
-                gas_reserve_eth: cfg.trader.gas_reserve_eth,
-                amount_eth_per_trade: cfg.trader.amount_eth_per_trade,
-                gas: gas_config,
-            };
-
-            let router_cfg = RoutersCfg {
-                weth: weth_addr,
-                uniswap_v2_router02: univ2_router_addr,
-            };
-
-            if let Err(e) = start_trader_worker(cfg.chain_id, trader_cfg, router_cfg, hot, trader_deps).await {
-                warn!(error = %e, "trader worker stopped with error");
+            info!("starting trader BUY worker...");
+            if let Err(e) = start_buy_worker(
+                chain_id,
+                cfg.clone(),
+                routers.clone(),
+                hot.clone(),
+                deps.clone(),
+                state_clone
+            ).await {
+                error!(error=%e, "buy worker failed");
             }
         })
     };
 
-    // Periodic cleanup for in-memory state
-    let cleanup_task = {
-        let state = shared_state.clone();
+    let pm_task = {
+        let pm_cfg = PositionManagerCfg {
+            http_read: app_cfg.position_manager.http_read.clone(),
+            poll_interval_ms: app_cfg.position_manager.poll_interval_ms,
+            max_concurrency: app_cfg.position_manager.max_concurrency,
+            quote_eth: app_cfg.position_manager.quote_eth,
+            tp_pct: app_cfg.position_manager.tp_pct,
+            max_hold_time_secs: app_cfg.position_manager.max_hold_time_secs
+        };
+
+        let chain_id = app_cfg.chain_id.clone();
+        let hot = hot_store.clone();
+
+        let pm_deps = PMDeps {
+            chain_id,
+            hot: hot.clone(),
+            routers: sniper_trader::position_manager::RoutersCfg {
+                weth: router_cfg.weth,
+                uniswap_v2_router02: router_cfg.uniswap_v2_router02,
+            },
+        };
+
+        let state_clone = shared_state.clone();
 
         tokio::spawn(async move {
-            let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(60));
+            info!("starting Position Manager (TP 10%)...");
+            if let Err(e) = start_position_manager(
+                pm_cfg,
+                pm_deps,
+                state_clone
+            ).await {
+                error!(error=%e, "position manager failed");
+            }
+        })
+    };
 
-            loop {
-                interval.tick().await;
-                let now = sniper_state::now_ms();
+    let sell_task = {
+        let hot = hot_store.clone();
+        let cfg = trader_cfg.clone();
+        let routers = router_cfg.clone();
+        let deps = trader_deps.clone();
+        let state_clone = shared_state.clone();
+        let chain_id = app_cfg.chain_id.clone();
 
-                let candidates_cleaned = state.gc_candidates(now);
-                let armed_cleaned = state.gc_armed(now);
-
-                if candidates_cleaned > 0 || armed_cleaned > 0 {
-                    info!(
-                        candidates_cleaned,
-                        armed_cleaned,
-                        "cleaned up expired entries"
-                    );
-                }
+        tokio::spawn(async move {
+            info!("starting SELL worker...");
+            if let Err(e) = start_sell_worker(
+                chain_id,
+                cfg.clone(),
+                routers.clone(),
+                hot.clone(),
+                deps.clone(),
+                state_clone
+            ).await {
+                error!(error=%e, "sell worker failed");
             }
         })
     };
 
     info!("all components started - daemon running");
 
-    // Wait for all tasks
     tokio::select! {
         result = scanner_task => {
             warn!("scanner task completed: {:?}", result);
@@ -199,11 +243,14 @@ async fn main() -> Result<()> {
         result = validator_task => {
             warn!("validator task completed: {:?}", result);
         }
-        result = trader_task => {
-            warn!("trader task completed: {:?}", result);
+        result = buy_task => {
+            warn!("BUY worker completed: {:?}", result);
         }
-        result = cleanup_task => {
-            warn!("cleanup task completed: {:?}", result);
+        result = pm_task => {
+            warn!("Position Manager completed: {:?}", result);
+        }
+        result = sell_task => {
+            warn!("SELL worker completed: {:?}", result);
         }
         _ = tokio::signal::ctrl_c() => {
             info!("received CTRL+C, shutting down");
@@ -212,4 +259,5 @@ async fn main() -> Result<()> {
 
     info!("pair-daemon-eth shutting down");
     Ok(())
+
 }

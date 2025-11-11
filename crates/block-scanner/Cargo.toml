@@ -10,7 +10,6 @@ tokio = { workspace = true }
 anyhow = { workspace = true }
 serde = { workspace = true }
 ethers = { workspace = true }
-#ethers = "2.0"
 alloy-primitives = { workspace = true }
 storage-hot = { package = "sniper-storage-hot", path = "../storage-hot" }
 

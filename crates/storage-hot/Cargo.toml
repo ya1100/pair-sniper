@@ -10,4 +10,3 @@ serde_json       = { workspace = true }
 parking_lot      = { workspace = true }
 rocksdb          = { workspace = true }
 alloy-primitives = { workspace = true, features = ["serde"] }
-tracing          = { workspace = true }

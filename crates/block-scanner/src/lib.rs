@@ -1,7 +1,6 @@
 use anyhow::{Context, Result};
 use alloy_primitives::Address as AlloyAddress;
 use storage_hot::{PairInfo, ValidationJob, PairSource, PairStatus, WethSide, HotStore};
-// use ethers::abi::AbiDecode;
 use ethers::prelude::*;
 use serde::Deserialize;
 use std::sync::Arc;
@@ -50,12 +49,6 @@ abigen!(UniV3Pool, r#"[
     function token0() view returns (address)
     function token1() view returns (address)
 ]"#);
-
-// CORRECTED topic hashes
-// const TOPIC_V2_PAIR_CREATED: H256 = H256([
-//     0x0d,0x36,0x48,0xbd,0x0f,0x6b,0xa8,0x01,0x34,0xa3,0x3b,0xa9,0x27,0x5a,0xc5,0x85,
-//     0xd9,0xd3,0x15,0xf0,0xad,0x83,0x55,0xcd,0xde,0xfd,0xe3,0x1a,0xfa,0x28,0xd0,0xe9,
-// ]); // keccak("PairCreated(address,address,address,uint256)")
 
 const TOPIC_V2_PAIR_CREATED: H256 = H256([
     0x0d, 0x36, 0x48, 0xbd, 0x0f, 0x6b, 0xa8, 0x01,
@@ -201,9 +194,25 @@ async fn scan_block(
                 continue; 
             }
 
+            // Try multiple times to catch liquidity being added
+            // temp fix, I might be missing something here and need to enhance this logic later
+            for attempt in 0..25 {
+                if attempt > 0 {
+                    // Wait before retrying (liquidity might be added in next tx/block)
+                    tokio::time::sleep(tokio::time::Duration::from_millis(300 * attempt)).await;
+                }
+
+                if let Some(liq) = v2_liquidity_eth(http_reads.clone(), pair, token0, token1, deps.weth).await {
+                    if liq > 0.0 {
+                        break;
+                    }
+                }
+            }
+
             // quick on-chain liquidity check
             if let Some(liq_eth) = v2_liquidity_eth(http_reads.clone(), pair, token0, token1, deps.weth).await {
                 info!(block, liq_eth=?liq_eth, token1=?token1, pair=?pair, "scanner: V2 liquidity");
+
                 if liq_eth >= min_eth {
                     // optional first-swap check (same block)
                     let swapped = if cfg.swap_window_blocks == 0 {

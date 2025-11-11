@@ -4,6 +4,7 @@ weth: "0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14"
 
 uniswap_v2:
   factory: "0xF62c03E08ada871A0bEb309762E260a7a6a880E6"  # Uniswap V2 Factory on Sepolia
+  uniswap_v3_position_manager: "0xC36442b4a4522E871399CD717aBDD847Ab11FE88"
 
 uniswap_v3:
   factory: "0x0227628f3F023bb0B980b67D528571c95c6DaC1c"  # Uniswap V3 Factory on Sepolia

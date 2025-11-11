@@ -6,7 +6,4 @@ edition = "2021"
 [dependencies]
 anyhow = { workspace = true }
 sqlx = { workspace = true }
-tokio = { workspace = true }
-tracing = { workspace = true }
 alloy-primitives = { workspace = true }
-once_cell = { workspace = true }

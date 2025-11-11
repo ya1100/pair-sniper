@@ -12,3 +12,9 @@ alloy-primitives = { workspace = true }
 serde = { workspace = true }
 storage-hot = { package = "sniper-storage-hot", path = "../storage-hot" }
 storage-analytics = { package = "sniper-storage-analytics", path = "../storage-analytics" }
+sniper-state = { path = "../../crates/state" }
+async-trait = "0.1.89"
+futures-util = "0.3.31"
+url = "2.5.7"
+sqlx = { version = "0.7", default-features = false, features = [
+    "runtime-tokio", "macros", "postgres", "uuid", "chrono", "migrate", "bigdecimal"] }

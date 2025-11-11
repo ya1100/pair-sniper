@@ -1,12 +1,9 @@
 [workspace]
 members = [
   "apps/pair-daemon-eth",
-  "apps/pair-watcher-eth",
-  "apps/pair-scanner-eth",
   "crates/watcher",
   "crates/validator",
   "crates/trader",
-  "crates/positions",
   "crates/storage-hot",
   "crates/storage-analytics",
   "crates/metrics",
@@ -27,15 +24,9 @@ license = "MIT"
 # Core error handling & small utilities
 # ───────────────────────────────────────────────────────────────────────────────
 anyhow = "1"
-thiserror = "1"
-derive_more = "0.99"
-once_cell = "1"
 parking_lot = "0.12"
-bytes = "1"
-rand = "0.8"
-uuid = { version = "1", features = ["v4", "serde"] }
 time = { version = "0.3", features = ["formatting", "parsing"] }
-
+async-trait = "0.1.89"
 # ───────────────────────────────────────────────────────────────────────────────
 # Serialization / config formats
 # ───────────────────────────────────────────────────────────────────────────────
@@ -48,7 +39,6 @@ serde_yaml = "0.9"
 # ───────────────────────────────────────────────────────────────────────────────
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "signal"] }
 axum  = { version = "0.7", default-features = false, features = ["tokio", "http1", "json"] }
-hyper = "1"
 futures-util = "0.3"
 reqwest = { version = "0.11", features = ["json", "rustls-tls"] }
 # ───────────────────────────────────────────────────────────────────────────────
@@ -61,7 +51,6 @@ tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter", "json"]
 # (Swap for ethers-rs later if you prefer; keep serde features aligned)
 # ───────────────────────────────────────────────────────────────────────────────
 alloy-primitives = { version = "0.8", features = ["serde"] }
-alloy-sol-types  = { version = "0.8", features = ["serde"] }
 
 # ── EVM client & ABI/event decoding (ethers v2) ───────────────────────────────
 ethers = { version = "2", default-features = false, features = ["ws", "rustls", "abigen"] }
@@ -69,7 +58,7 @@ ethers = { version = "2", default-features = false, features = ["ws", "rustls", 
 # ───────────────────────────────────────────────────────────────────────────────
 # Local EVM simulation
 # ───────────────────────────────────────────────────────────────────────────────
-revm = "21"
+
 
 # ───────────────────────────────────────────────────────────────────────────────
 # Storage layers
