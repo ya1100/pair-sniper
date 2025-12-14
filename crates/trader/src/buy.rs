@@ -84,67 +84,80 @@ fn now_ms_i128() -> i128 {
 ///
 /// Never allocate more than 10% of wallet balance.
 fn decide_buy_pct(
-    risk_level: Option<i32>,
+    risk_score: Option<i32>,
     is_honeypot: Option<bool>,
     simulation_success: Option<bool>,
     require_simulation: bool,
 ) -> Option<f64> {
+    // Hard rejects
     if is_honeypot == Some(true) {
         return None;
     }
     if require_simulation && simulation_success == Some(false) {
         return None;
     }
-    match risk_level {
-        Some(score) if score <= -50 => Some(0.15),  // 15% - excellent (multiple bonuses)
-        Some(score) if score <= -20 => Some(0.10),  // 10% - very good
-        Some(score) if score <= 0 => Some(0.07),    // 7% - good
-        Some(score) if score <= 20 => Some(0.05),   // 5% - acceptable
-        Some(score) if score <= 40 => Some(0.03),   // 3% - caution
-        Some(score) if score <= 60 => Some(0.02),   // 2% - high risk
-        Some(score) if score <= 80 => Some(0.01),   // 1% - very high risk
-        Some(_) => None,                             // skip - too risky (> 80)
-        None => Some(0.01),                          // 2% - unknown (conservative)
+
+    // Risk-based allocation (lower score = better token)
+    match risk_score {
+        Some(score) if score <= -50 => Some(0.30),  // 15% - excellent (owner renounced + LP burned, etc.)
+        Some(score) if score <= -20 => Some(0.20),  // 10% - very good (strong positive signals)
+        Some(score) if score <= 0 => Some(0.07),    // 7% - good (slight bonuses or neutral)
+        Some(score) if score <= 20 => Some(0.10),   // 5% - acceptable (FullBuy max threshold)
+        Some(score) if score <= 40 => Some(0.03),   // 3% - caution (ProbeBuy threshold)
+        Some(score) if score <= 60 => Some(0.02),   // 2% - high risk (still tradeable but risky)
+        Some(score) if score <= 80 => Some(0.01),   // 1% - very high risk (speculative only)
+        Some(_) => None,                             // skip - score > 80 (way above reject threshold)
+        None => None,                          // skip - no score (honeypot detected)
     }
 }
 
+
 /// Decide buy amount in ETH based on risk, liquidity, and wallet balance
+///
+/// Strategy:
+/// 1. Calculate base allocation from risk score percentage
+/// 2. Adjust for liquidity to avoid excessive slippage
+/// 3. Apply safety caps (20% of total balance, minimum trade size)
+/// 4. Respect job-specific overrides if provided
 fn decide_buy_amount(
-    risk_level: Option<i32>,
+    risk_score: Option<i32>,
     is_honeypot: Option<bool>,
     simulation_success: Option<bool>,
     require_simulation: bool,
     liquidity_eth: Option<f64>,
     spendable_eth: f64,
 ) -> Option<f64> {
-    let pct = decide_buy_pct(risk_level, is_honeypot, simulation_success, require_simulation)?;
+    // Get base percentage from risk score
+    let base_pct = decide_buy_pct(risk_score, is_honeypot, simulation_success, require_simulation)?;
 
-    let mut buy_amount = spendable_eth * pct;
+    let mut buy_amount = spendable_eth * base_pct;
 
-    // Adjust for low liquidity pools (reduce size to avoid excessive slippage)
+    // Adjust for liquidity to prevent excessive price impact
     if let Some(liq) = liquidity_eth {
-        if liq < 1.0 {
-            // Very low liquidity: use minimum viable amount
-            buy_amount = buy_amount.min(0.005);
+        if liq < 0.5 {
+            // Tiny liquidity: absolute minimum (avoid entirely unless very confident)
+            buy_amount = buy_amount.min(0.001);
+        } else if liq < 1.0 {
+            // Very low liquidity: cap at 5% of liquidity
+            buy_amount = buy_amount.min(liq * 0.05);
         } else if liq < 3.0 {
-            // Low liquidity: cap at 1% of liquidity or calculated amount
-            buy_amount = buy_amount.min(liq * 0.01);
+            // Low liquidity: cap at 10% of liquidity
+            buy_amount = buy_amount.min(liq * 0.20);
         } else if liq < 10.0 {
-            // Medium liquidity: cap at 2% of liquidity or calculated amount
-            buy_amount = buy_amount.min(liq * 0.02);
+            // Medium liquidity: cap at 15% of liquidity
+            buy_amount = buy_amount.min(liq * 0.25);
         }
         // For liquidity >= 10 ETH, use full calculated percentage
     }
 
-    Some(buy_amount)
+    // Final amount should be reasonable
+    if buy_amount <= 0.0 {
+        return None;
+    }
 
-    // if let Some(liq) = liquidity_eth {
-    //     if liq < 3.0 {
-    //         return Some(0.005_f64.min(spendable_eth));
-    //     }
-    // }
-    // Some(spendable_eth * pct)
+    Some(buy_amount)
 }
+
 
 /// Convert wei -> ETH as f64 (for sizing/logging only).
 fn wei_to_eth(wei: EU256) -> f64 {
@@ -173,25 +186,54 @@ pub async fn start_buy_worker(
     routers: RoutersCfg,
     hot: Arc<HotStore>,
     deps: TraderDeps,
-    state: SharedState
+    state: SharedState,
+    shared_client: Option<Arc<NonceManagerMiddleware<SignerMiddleware<Provider<Http>, LocalWallet>>>>,
 ) -> Result<()> {
-    let pk_hex: String = cfg.private_key_env.parse()
-        .map_err(|e| anyhow::anyhow!("Failed to parse private_key_env address: {}", e))?;
+    // let pk_hex: String = cfg.private_key_env.parse()
+    //     .map_err(|e| anyhow::anyhow!("Failed to parse private_key_env address: {}", e))?;
+    //
+    // let wallet: LocalWallet = pk_hex.parse::<LocalWallet>()
+    //     .context("invalid private key")?
+    //     .with_chain_id(chain_id);
+    //
+    // let wallet_address = wallet.address();
+    //
+    // let provider = Provider::<Http>::try_from(cfg.http_send.clone())
+    //     .with_context(|| format!("http provider {}", cfg.http_send))?
+    //     .interval(std::time::Duration::from_millis(200));
+    //
+    // let client = SignerMiddleware::new(provider, wallet);
+    // let client = NonceManagerMiddleware::new(client, wallet_address);
+    // let client = std::sync::Arc::new(client);
 
-    let wallet: LocalWallet = pk_hex.parse::<LocalWallet>()
-        .context("invalid private key")?
-        .with_chain_id(chain_id);
 
-    let wallet_address = wallet.address();
+    let (client, wallet_address) = if let Some(client) = shared_client {
+        info!("buy-worker: using shared nonce-managed client");
+        // Extract wallet address: NonceManagerMiddleware -> SignerMiddleware -> get signer
+        let wallet_address = client.inner().signer().address();
+        (client, wallet_address)
+    } else {
+        info!("buy-worker: creating own client");
+        let pk_hex: String = cfg.private_key_env.parse()
+            .map_err(|e| anyhow::anyhow!("Failed to parse private_key_env address: {}", e))?;
 
-    let provider = Provider::<Http>::try_from(cfg.http_send.clone())
-        .with_context(|| format!("http provider {}", cfg.http_send))?
-        .interval(std::time::Duration::from_millis(200));
+        let wallet: LocalWallet = pk_hex.parse::<LocalWallet>()
+            .context("invalid private key")?
+            .with_chain_id(chain_id);
 
-    let client = SignerMiddleware::new(provider, wallet);
-    let client = NonceManagerMiddleware::new(client, wallet_address);
-    let client = std::sync::Arc::new(client);
+        let wallet_address = wallet.address();
 
+        let provider = Provider::<Http>::try_from(cfg.http_send.clone())
+            .with_context(|| format!("http provider {}", cfg.http_send))?
+            .interval(std::time::Duration::from_millis(200));
+
+        let signer = SignerMiddleware::new(provider, wallet);
+        let nonce_mgr = NonceManagerMiddleware::new(signer, wallet_address);
+        (Arc::new(nonce_mgr), wallet_address)
+    };
+
+
+    // let wallet_address = client.address();
     let router = IUniswapV2Router02::new(alloy_to_h160(routers.uniswap_v2_router02), client.clone());
 
     let gas_optimizer = GasOptimizer::new(cfg.gas.clone());

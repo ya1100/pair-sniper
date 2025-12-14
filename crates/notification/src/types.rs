@@ -30,6 +30,7 @@ fn default_retry_attempts() -> u32 {
 pub enum TradeEvent {
     BuyExecuted(BuyInfo),
     SellCompleted(SellInfo),
+    SellFailed(SellFailedInfo)
 }
 
 /// Information about a buy transaction
@@ -82,4 +83,17 @@ pub enum BotCommand {
 pub struct CommandResponse {
     pub success: bool,
     pub message: String,
+}
+
+
+// ADD THIS NEW STRUCT
+/// Information about a failed sell
+#[derive(Debug, Clone)]
+pub struct SellFailedInfo {
+    pub token_address: String,
+    pub pair_address: String,
+    pub retry_attempts: u32,
+    pub last_error: String,
+    pub tokens_amount: String,
+    pub timestamp_ms: i64,
 }

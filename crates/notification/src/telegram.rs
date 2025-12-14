@@ -3,7 +3,7 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use tracing::{debug, info, warn};
 
-use crate::types::{BuyInfo, SellInfo, TelegramConfig, TradeEvent};
+use crate::types::{BuyInfo, SellFailedInfo, SellInfo, TelegramConfig, TradeEvent};
 
 /// Telegram Bot API client
 #[derive(Clone)]
@@ -124,6 +124,7 @@ impl TelegramClient {
         match event {
             TradeEvent::BuyExecuted(info) => self.format_buy_message(info),
             TradeEvent::SellCompleted(info) => self.format_sell_message(info),
+            TradeEvent::SellFailed(info) => self.format_sell_failed_message(info)
         }
     }
 
@@ -358,6 +359,34 @@ impl TelegramClient {
             timestamp
         )
     }
+
+    fn format_sell_failed_message(&self, info: SellFailedInfo) -> String {
+        let timestamp = Self::format_timestamp(info.timestamp_ms);
+
+        format!(
+            " <b>SELL FAILED</b>\n\
+            \n\
+            ⚠️ <b>Unable to execute sell after {} attempts</b>\n\
+            \n\
+             Token:\n<code>{}</code>\n\
+            \n\
+             Pair:\n<code>{}</code>\n\
+            \n\
+             Amount: {}\n\
+             Last Error: <code>{}</code>\n\
+            \n\
+            ⏰ {}\n\
+            \n\
+            <i>⚠️ Position marked as failed and removed from queue.\nManual intervention may be required.</i>",
+            info.retry_attempts,
+            info.token_address,
+            info.pair_address,
+            Self::format_number(&info.tokens_amount),
+            info.last_error,
+            timestamp
+        )
+    }
+
 
 
     // Helper formatting functions

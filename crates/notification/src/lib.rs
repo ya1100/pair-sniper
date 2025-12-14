@@ -18,6 +18,7 @@ pub use types::{
     BuyInfo,
     NotificationConfig,
     SellInfo,
+    SellFailedInfo,
     TelegramConfig,
     TradeEvent,
     // Future use

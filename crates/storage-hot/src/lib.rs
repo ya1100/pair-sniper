@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use alloy_primitives::Address;
 use parking_lot::Mutex;
 use rocksdb::{ColumnFamilyDescriptor, Options, DB, IteratorMode, Direction};
@@ -64,6 +64,10 @@ pub struct ValidationJob {
     pub token: Option<Address>,
     #[serde(default)]
     pub source: Option<PairSource>,
+    #[serde(default)]
+    pub block_number : Option<u64>,
+    #[serde(default)]
+    pub token_deployer: Option<Address>
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -80,7 +84,13 @@ pub struct ValidationResult {
     #[serde(default)]
     pub liquidity_eth: Option<f64>,
     #[serde(default)]
-    pub liquidity_usd: Option<f64>,
+    pub buy_simulation_success: Option<bool>,
+    #[serde(default)]
+    pub sell_simulation_success: Option<bool>,
+    #[serde(default)]
+    pub simulated_tokens_received: Option<String>,
+    #[serde(default)]
+    pub simulated_round_trip_loss_pct: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -114,6 +124,10 @@ pub struct SellJob {
     pub sl_pct: Option<f64>,
     #[serde(default)]
     pub source: PairSource,
+    #[serde(default)]
+    pub retry_count: u32,
+    #[serde(default)]
+    pub last_error: Option<String>,
 }
 
 
@@ -140,8 +154,8 @@ impl PairInfo {
 }
 
 impl ValidationJob {
-    pub fn new(ts_ms: i128, pair: Address, token: Option<Address>, source: Option<PairSource>) -> Self {
-        Self { ts_ms, pair, token, source }
+    pub fn new(ts_ms: i128, pair: Address, token: Option<Address>, source: Option<PairSource>, block_number: Option<u64>, token_deployer: Option<Address>,) -> Self {
+        Self {ts_ms, pair, token, source, block_number, token_deployer}
     }
 }
 
@@ -180,6 +194,8 @@ impl SellJob {
             tp_pct: None,
             sl_pct: None,
             source: PairSource::Manual,
+            retry_count: 0,
+            last_error: None,
         }
     }
 }
@@ -466,6 +482,28 @@ impl HotStore {
         self.db.delete_cf(&cf, key.as_bytes())?;
         Ok(())
     }
+
+    // pub fn update_sell_job(&self, key: &str, job: &SellJob) -> Result<()> {
+    //     // Re-serialize and update the job in RocksDB
+    //     let cf = self.db.cf_handle("sell_jobs")
+    //         .ok_or_else(|| anyhow!("sell_jobs CF not found"))?;
+    //
+    //     let val = serde_json::to_vec(job)?;
+    //     self.db.put_cf(cf, key.as_bytes(), &val)?;
+    //     Ok(())
+    // }
+
+    /// Update an existing sell job (for retry tracking)
+    pub fn update_sell_job(&self, key: &str, job: &SellJob) -> Result<()> {
+        let cf = self.db.cf_handle("sell_jobs")
+            .ok_or_else(|| anyhow!("sell_jobs CF not found"))?;
+
+        let val = serde_json::to_vec(job)?;
+        self.db.put_cf(cf, key.as_bytes(), &val)?;
+        Ok(())
+    }
+
+
 
     // ---------- Trade sent flags (idempotency) ----------
 

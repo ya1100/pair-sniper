@@ -10,6 +10,8 @@ use sniper_block_scanner as block_scanner;
 use sniper_watcher as watcher;
 use validator::start_validator_worker;
 use sniper_notification::NotificationService;
+use ethers::prelude::*;
+use ethers::middleware::{NonceManagerMiddleware, SignerMiddleware};
 
 use sniper_trader::{
     start_buy_worker,
@@ -19,6 +21,7 @@ use sniper_trader::{
     PositionManagerCfg,
     Deps as PMDeps,
 };
+
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -51,12 +54,6 @@ async fn main() -> Result<()> {
         .parse()
         .map_err(|e| anyhow::anyhow!("Failed to parse Uniswap V2 router address: {}", e))?;
 
-    // let notifier = if let Some(notification_config) = app_cfg.notification {
-    //     Some(Arc::new(NotificationService::new(notification_config)?))
-    // } else {
-    //     None
-    // };
-
     let notifier = if let Some(ref notification_config) = app_cfg.notification {
         Some(Arc::new(NotificationService::new(notification_config.clone())?))
     } else {
@@ -69,6 +66,24 @@ async fn main() -> Result<()> {
         http = %app_cfg.http,
         "daemon configuration loaded"
     );
+
+    // ========== CREATE SHARED WALLET CLIENT ==========
+    info!("🔑 Creating shared wallet client for buy/sell workers...");
+
+    let pk_hex: String = app_cfg.trader.private_key_env.clone();
+    let wallet: LocalWallet = pk_hex.parse::<LocalWallet>()?
+        .with_chain_id(app_cfg.chain_id);
+    let wallet_address = wallet.address();
+
+    let provider = Provider::<Http>::try_from(app_cfg.http.clone())?
+        .interval(std::time::Duration::from_millis(200));
+
+    let signer_client = SignerMiddleware::new(provider, wallet);
+    let nonce_managed_client = NonceManagerMiddleware::new(signer_client, wallet_address);
+    let shared_client = Arc::new(nonce_managed_client);
+
+    info!("✅ Shared wallet client initialized: {:?}", wallet_address);
+
 
     let shared_state = SharedState::new();
 
@@ -117,9 +132,7 @@ async fn main() -> Result<()> {
     };
 
     // Start watcher
-    info!("starting watcher...");
     watcher::start(app_cfg.clone(), shared_state.clone(), hot_store.clone()).await?;
-    info!("watcher subscriptions established");
 
     // Start validation worker
     let validator_task = {
@@ -174,6 +187,7 @@ async fn main() -> Result<()> {
         let routers = router_cfg.clone();
         let deps = trader_deps.clone();
         let state_clone = shared_state.clone();
+        let client = shared_client.clone();
         let chain_id = app_cfg.chain_id;
 
         tokio::spawn(async move {
@@ -184,7 +198,8 @@ async fn main() -> Result<()> {
                 routers.clone(),
                 hot.clone(),
                 deps.clone(),
-                state_clone
+                state_clone,
+                Some(client)
             ).await {
                 error!(error=%e, "buy worker failed");
             }
@@ -200,10 +215,10 @@ async fn main() -> Result<()> {
             tp_pct: app_cfg.position_manager.tp_pct,
             max_hold_time_secs: app_cfg.position_manager.max_hold_time_secs
         };
-
+    
         let chain_id = app_cfg.chain_id.clone();
         let hot = hot_store.clone();
-
+    
         let pm_deps = PMDeps {
             chain_id,
             hot: hot.clone(),
@@ -212,9 +227,9 @@ async fn main() -> Result<()> {
                 uniswap_v2_router02: router_cfg.uniswap_v2_router02,
             },
         };
-
+    
         let state_clone = shared_state.clone();
-
+    
         tokio::spawn(async move {
             info!("starting Position Manager (TP 10%)...");
             if let Err(e) = start_position_manager(
@@ -226,15 +241,16 @@ async fn main() -> Result<()> {
             }
         })
     };
-
+    
     let sell_task = {
         let hot = hot_store.clone();
         let cfg = trader_cfg.clone();
         let routers = router_cfg.clone();
         let deps = trader_deps.clone();
         let state_clone = shared_state.clone();
+        let client = shared_client.clone();
         let chain_id = app_cfg.chain_id.clone();
-
+    
         tokio::spawn(async move {
             info!("starting SELL worker...");
             if let Err(e) = start_sell_worker(
@@ -243,7 +259,8 @@ async fn main() -> Result<()> {
                 routers.clone(),
                 hot.clone(),
                 deps.clone(),
-                state_clone
+                state_clone,
+                Some(client)
             ).await {
                 error!(error=%e, "sell worker failed");
             }

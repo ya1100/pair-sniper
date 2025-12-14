@@ -48,11 +48,11 @@ impl Default for GasCfg {
     fn default() -> Self {
         Self {
             strategy: "normal".to_string(),
-            max_base_fee_gwei: 100.0,
-            priority_fee_gwei: 2.0,
-            base_fee_multiplier: 1.2,
+            max_base_fee_gwei: 50.0,
+            priority_fee_gwei: 1.0,
+            base_fee_multiplier: 1.08,
             gas_limit: 0,
-            gas_limit_buffer_pct: 0.15,
+            gas_limit_buffer_pct: 0.10,
         }
     }
 }
@@ -207,19 +207,21 @@ impl GasOptimizer {
     /// Get strategy-specific parameters
     fn get_strategy_params(&self) -> (f64, f64) {
         match self.config.strategy.as_str() {
-            "aggressive" => (2.0, 5.0),   // 2x base fee, 5 gwei tip
-            "fast" => (1.5, 3.0),         // 1.5x base fee, 3 gwei tip
-            "normal" => (1.2, 2.0),       // 1.2x base fee, 2 gwei tip
+            "aggressive" => (1.3, 2.5),   // 1.3x base fee, 2.5 gwei tip
+            "fast" => (1.15, 1.5),        // 1.15x base fee, 1.5 gwei tip
+            "normal" => (1.08, 1.0),      // 1.08x base fee, 1 gwei tip (OPTIMIZED)
+            "slow" => (1.05, 0.5),        // 1.05x base fee, 0.5 gwei tip
             "custom" => (
                 self.config.base_fee_multiplier,
                 self.config.priority_fee_gwei
             ),
+
             _ => {
                 warn!(
                     strategy = %self.config.strategy,
                     "unknown strategy, using 'normal'"
                 );
-                (1.2, 2.0)
+                (1.08, 1.0)
             }
         }
     }

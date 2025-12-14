@@ -4,6 +4,17 @@ http: &http "http://localhost:8545"
 api:
   bind: "127.0.0.1:8090"
 
+uniswap:
+  weth: "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"
+  uniswap_v2:
+    factory: "0x5C69bEe701ef814a2B6a3EDD4B1652CB9cc5aA6f"
+    router: "0x7a250d5630B4cF539739dF2C5dAcb4c659F2488D"
+    position_manager: "0xC36442b4a4522E871399CD717aBDD847Ab11FE88"
+  uniswap_v3:
+    factory: "0x1F98431c8aD98523631AE4a59f267346ea31F984"
+    router: "0x7a250d5630B4cF539739dF2C5dAcb4c659F2488D"
+    position_manager: "0xC36442b4a4522E871399CD717aBDD847Ab11FE88"
+
 watcher:
   enabled: false
   candidate_ttl_secs: 1200   # 20 minutes
@@ -14,8 +25,8 @@ watcher:
 
 scanner:
   enabled: true
-  confirmations: 0            # reorg buffer
-  min_liquidity_eth: 4.0
+  confirmations: 1            # reorg buffer
+  min_liquidity_eth: 3.0
   swap_window_blocks: 5       # 0 = same block; 1 = allow B+1
   concurrency_checks: 6
   timeout_ms_check: 300
@@ -27,20 +38,42 @@ validator:
   timeout_ms: 1500
   concurrency: 4
   mode: "all"
+  api_key1: "bb4e05a2-9e36-401b-a18f-22ee6066a8b5"
+  tiers:
+    tier1:
+      enabled: true
+      timeout_ms: 2000
+    tier2:
+      enabled: true
+      timeout_ms: 3000
+    tier3:
+      enabled: false
 
   hot:
-    disqualifiers:
-      proxy_detected: true
-      lp_owned_by_deployer: true
-      sell_simulation_fail: true
-      liquidity_too_low: true
-      price_impact_too_high: true
+    simulation:
+      enabled: true
+      pool_size: 4                         # Start with 1, scale to 4 later
+      base_port: 8555
+      fork_url: "http://localhost:8545"
+#      fork_url: "https://eth.llamarpc.com"
+      test_buy_eth: 0.01
+      max_round_trip_loss_pct: 50.0
+      test_transfer: true
+      simulate_sell: true
+      timeout_ms: 5000
+      min_tokens_threshold: "1000"
 
     thresholds:
-      min_liquidity_eth: 4.0
+      min_liquidity_eth: 3.0
       max_price_impact_pct: 15
       max_tax_pct: 30
       warn_tax_pct: 20
+      age_fresh_hard_fail: false
+      max_age_blocks: 6
+      max_deployer_token_pct: 30.0
+
+    tier2:
+      min_risk_score: 40
 
     weights:
       owner_present_eoa: 25
@@ -48,9 +81,26 @@ validator:
       bytecode_tax_fee_pause: 15
       router_not_allowlisted: 30
       high_sell_tax: 30
-      medium_sell_tax: 15
-      max_tx_or_wallet: 20
+      medium_sell_tax: 25
+      max_tx_or_wallet: 25
       deployer_high_supply: 20
+      supply_mint_power: 25          # penalty if mint power exists
+      supply_burn_power: 5           # small penalty for burn
+      supply_rebase_power: 20        # penalty for rebase / rebasing token
+      supply_balance_set_power: 35   # penalty for setBalance/setBalances
+      supply_high_supply: 10         # penalty if tier = High (>= 1e9)
+      supply_very_high_supply: 20    # penalty if tier = VeryHigh (>= 1e12)
+      supply_insane_supply: 30       # penalty if tier = Insane (>= 1e15)
+      age_fresh_penalty: 30        # LP 0–1 blocks old
+      age_very_young_penalty: 15   # LP 2–5 blocks old
+      age_young_penalty: 5         # LP 6–30 blocks old
+      lp_weight: 0.40                        # LP is very important
+      lp_tiny_liquidity_penalty: 40          # reserve WETH too small
+      lp_unlocked_penalty: 20                # LP not locked/burned
+      lp_owner_family_high_threshold_pct: 40
+      lp_owner_family_critical_threshold_pct: 60
+      lp_owner_family_high_penalty: 40
+      lp_owner_family_critical_penalty: 70
 
     bonuses:
       owner_renounced: -30
@@ -59,9 +109,9 @@ validator:
       healthy_liquidity: -15
 
     decisions:
-      max_score_for_full_buy: 39
-      max_score_for_probe_buy: 59
-      reject_score: 60
+      max_score_for_full_buy: 20
+      max_score_for_probe_buy: 40
+      reject_score: 41
 
     probe_buy:
       enabled: true
@@ -112,15 +162,15 @@ trader:
   simulate_before_send: false
   whitelist_enabled: false
   whitelisted_tokens:
-    - "0x24A9BFd7D712b28813083606b77B3D3fd1E4DA23"
+    - "0x7557B9223986273d711F78e5d95468067fAFcb1a"
     - "0xEA187c39ED3e49A4d2d438f3FbbCB575151b58f1"
   gas:
-    strategy: "fast"      # aggressive | fast | normal | custom
-    max_base_fee_gwei: 100.0    # Safety cap - never pay more than this
-    priority_fee_gwei: 5.0      # Tip for validators (used if strategy=custom)
-    base_fee_multiplier: 2.0    # Multiplier on current base fee (used if strategy=custom)
-    gas_limit: 250000           # 0 = auto-estimate, or set fixed (e.g., 250000)
-    gas_limit_buffer_pct: 0.15  # Add 15% buffer to estimation
+    strategy: "normal"      # aggressive | fast | normal | custom
+    max_base_fee_gwei: 50.0    # Safety cap - never pay more than this
+    priority_fee_gwei: 1.0      # Tip for validators (used if strategy=custom)
+    base_fee_multiplier: 1.08    # Multiplier on current base fee (used if strategy=custom)
+    gas_limit: 0           # 0 = auto-estimate, or set fixed (e.g., 250000)
+    gas_limit_buffer_pct: 0.10  # Add 15% buffer to estimation
 
 position_manager:
   enabled: true

@@ -6,8 +6,11 @@ edition = "2021"
 [dependencies]
 sniper-config = { path = "../config" }
 storage-hot = { package = "sniper-storage-hot", path = "../storage-hot" }
+simulator = { package = "sniper-simulator", path = "../simulator" }
+marketdata = { package = "sniper-marketdata", path = "../marketdata" }
 anyhow = { workspace = true }
 ethers = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
+tiny-keccak = { workspace = true }
 alloy-primitives = { workspace = true }

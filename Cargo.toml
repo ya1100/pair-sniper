@@ -10,8 +10,12 @@ members = [
   "crates/api",
   "crates/config",
   "crates/state",
-  "crates/block-scanner"
-, "crates/notification"]
+  "crates/block-scanner",
+  "crates/notification",
+  "crates/simulator",
+  "crates/marketdata"
+]
+
 
 resolver = "2"
 
@@ -27,6 +31,7 @@ anyhow = "1"
 parking_lot = "0.12"
 time = { version = "0.3", features = ["formatting", "parsing"] }
 async-trait = "0.1.89"
+thiserror = "1.0.69"
 # ───────────────────────────────────────────────────────────────────────────────
 # Serialization / config formats
 # ───────────────────────────────────────────────────────────────────────────────
@@ -37,10 +42,12 @@ serde_yaml = "0.9"
 # ───────────────────────────────────────────────────────────────────────────────
 # Async runtime & networking stack (Tokio + Axum/Hyper)
 # ───────────────────────────────────────────────────────────────────────────────
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "signal"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "signal", "process", "full"] }
 axum  = { version = "0.7", default-features = false, features = ["tokio", "http1", "json"] }
 futures-util = "0.3"
 reqwest = { version = "0.11", features = ["json", "rustls-tls"] }
+tiny-keccak = "2"
+
 # ───────────────────────────────────────────────────────────────────────────────
 # Observability (logging & tracing)
 # ───────────────────────────────────────────────────────────────────────────────
@@ -68,3 +75,9 @@ ethers = { version = "2", default-features = false, features = ["ws", "rustls", 
 rocksdb = "0.22"
 #sqlx = { version = "0.7", default-features = false, features = ["runtime-tokio-rustls", "postgres", "uuid", "macros"] }
 sqlx = { version = "0.7", default-features = false, features = ["runtime-tokio", "macros", "postgres", "uuid", "chrono", "migrate"] }
+
+# Process management
+tokio-process = "0.2"
+
+
+rand = "0.8"

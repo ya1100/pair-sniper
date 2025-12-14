@@ -8,6 +8,8 @@ use std::{sync::Arc};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use alloy_primitives::Address as AlloyAddress;
+use ethers::middleware::{NonceManagerMiddleware, SignerMiddleware};
+use ethers::prelude::{Http, LocalWallet, Provider};
 use storage_hot::{HotStore};
 pub use gas::{GasCfg, GasOptimizer, GasParams};
 pub use buy::start_buy_worker;
@@ -57,6 +59,7 @@ pub async fn start_worker(
     routers: RoutersCfg,
     hot: Arc<HotStore>,
     deps: TraderDeps,
+    shared_client: Option<Arc<NonceManagerMiddleware<SignerMiddleware<Provider<Http>, LocalWallet>>>>,
 ) -> Result<()> {
-    buy::start_buy_worker(chain_id, cfg, routers, hot, deps, sniper_state::SharedState::new()).await
+    buy::start_buy_worker(chain_id, cfg, routers, hot, deps, sniper_state::SharedState::new(), shared_client).await
 }

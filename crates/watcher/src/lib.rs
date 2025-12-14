@@ -89,6 +89,8 @@ pub async fn start(app_cfg: AppCfg, state: SharedState, hot: Arc<HotStore>) -> R
         return Ok(());
     }
 
+    info!("starting watcher...");
+
     let routers = load_routers_cfg("configs/eth/routers.mainnet.yaml")?;
     // let routers = load_routers_cfg("configs/eth/routers.sepolia.yaml")?;
     
@@ -213,6 +215,8 @@ pub async fn start(app_cfg: AppCfg, state: SharedState, hot: Arc<HotStore>) -> R
                         pair: ethers_to_alloy_address(evt.pair),
                         token: Some(ethers_to_alloy_address(token)),
                         source: Some(PairSource::WatcherV2),
+                        block_number: Some(created_block),
+                        token_deployer: None
                     };
                     match hot.mark_val_seen_if_new(app_cfg.chain_id, vjob.pair) {
                         Ok(true) => {
@@ -300,6 +304,8 @@ pub async fn start(app_cfg: AppCfg, state: SharedState, hot: Arc<HotStore>) -> R
                         pair: ethers_to_alloy_address(evt.pool),
                         token: Some(ethers_to_alloy_address(token)),
                         source: Some(PairSource::WatcherV3),
+                        block_number: Some(created_block),
+                        token_deployer: None
                     };
                     match hot.mark_val_seen_if_new(app_cfg.chain_id, vjob.pair) {
                         Ok(true) => {

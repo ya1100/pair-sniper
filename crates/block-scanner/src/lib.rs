@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
 use alloy_primitives::Address as AlloyAddress;
+use ethers::providers::Middleware;
 use storage_hot::{PairInfo, ValidationJob, PairSource, PairStatus, WethSide, HotStore};
 use ethers::prelude::*;
 use serde::Deserialize;
@@ -196,10 +197,10 @@ async fn scan_block(
 
             // Try multiple times to catch liquidity being added
             // temp fix, I might be missing something here and need to enhance this logic later
-            for attempt in 0..25 {
+            for attempt in 0..10 {
                 if attempt > 0 {
                     // Wait before retrying (liquidity might be added in next tx/block)
-                    tokio::time::sleep(tokio::time::Duration::from_millis(300 * attempt)).await;
+                    tokio::time::sleep(tokio::time::Duration::from_millis(100 * attempt)).await;
                 }
 
                 if let Some(liq) = v2_liquidity_eth(http_reads.clone(), pair, token0, token1, deps.weth).await {
@@ -209,11 +210,31 @@ async fn scan_block(
                 }
             }
 
+
             // quick on-chain liquidity check
             if let Some(liq_eth) = v2_liquidity_eth(http_reads.clone(), pair, token0, token1, deps.weth).await {
                 info!(block, liq_eth=?liq_eth, token1=?token1, pair=?pair, "scanner: V2 liquidity");
 
                 if liq_eth >= min_eth {
+
+                    let token_deployer_opt: Option<ethers::types::H160> = match lg.transaction_hash {
+                        Some(tx_hash) => {
+                            match http_logs.get_transaction(tx_hash).await? {
+                                Some(tx) => Some(tx.from),
+                                None => {
+                                    warn!(?tx_hash, "scanner: tx not found for PairCreated; token_deployer unavailable");
+                                    None
+                                }
+                            }
+                        }
+                        None => {
+                            warn!("scanner: PairCreated log missing transaction_hash; token_deployer unavailable");
+                            None
+                        }
+                    };
+
+                    info!(block, pair=?pair, token_deployer=?token_deployer_opt, "scanner: resolved token_deployer");
+
                     // optional first-swap check (same block)
                     let swapped = if cfg.swap_window_blocks == 0 {
                         saw_swap_in_block(http_logs.clone(), pair, block, RouterKind::V2).await?
@@ -224,7 +245,18 @@ async fn scan_block(
 
                     if swapped {
                         debug!(block, pair=?pair, "scanner: about to enqueue validation");
-                        if let Err(e) = enqueue_validation(block, token0, token1, pair, non_weth, weth_side, RouterKind::V2, "scanner", liq_eth, deps).await {
+                        if let Err(e) = enqueue_validation(
+                            block,
+                            token0,
+                            token1,
+                            pair,
+                            non_weth,
+                            weth_side,
+                            RouterKind::V2,
+                            "scanner",
+                            liq_eth,
+                            token_deployer_opt,
+                            deps).await {
                             warn!(error=%e, block, pair=?pair, "scanner: failed to enqueue validation");
                         } else {
                             info!(block, pair=?pair, non_weth=?non_weth, liq_eth, "scanner: V2 candidate queued");
@@ -241,26 +273,27 @@ async fn scan_block(
         }
     }
 
+    // TODO: Enhance v3 logic
     // Process V3
-    for lg in v3_logs {
-        if let Some((token0, token1, fee, pool)) = decode_v3_pool_created(&lg) {
-            let (is_weth_pair, non_weth, weth_side) = weth_filter(token0, token1, deps.weth);
-            if !is_weth_pair { continue; }
-
-            if let Some(liq_eth) = v3_liquidity_any(http_reads.clone(), pool).await {
-                if liq_eth > 0.0 && liq_eth >= min_eth {
-                    let swapped = if cfg.swap_window_blocks == 0 {
-                        saw_swap_in_block(http_logs.clone(), pool, block, RouterKind::V3).await?
-                    } else { true };
-
-                    if swapped {
-                        enqueue_validation(block, token0, token1, pool, non_weth, weth_side, RouterKind::V3, "scanner", liq_eth, deps).await?;
-                        info!(block, pool=?pool, fee, non_weth=?non_weth, liq_eth, "scanner: V3 candidate queued");
-                    }
-                }
-            }
-        }
-    }
+    // for lg in v3_logs {
+    //     if let Some((token0, token1, fee, pool)) = decode_v3_pool_created(&lg) {
+    //         let (is_weth_pair, non_weth, weth_side) = weth_filter(token0, token1, deps.weth);
+    //         if !is_weth_pair { continue; }
+    //
+    //         if let Some(liq_eth) = v3_liquidity_any(http_reads.clone(), pool).await {
+    //             if liq_eth > 0.0 && liq_eth >= min_eth {
+    //                 let swapped = if cfg.swap_window_blocks == 0 {
+    //                     saw_swap_in_block(http_logs.clone(), pool, block, RouterKind::V3).await?
+    //                 } else { true };
+    //
+    //                 if swapped {
+    //                     enqueue_validation(block, token0, token1, pool, non_weth, weth_side, RouterKind::V3, "scanner", liq_eth, deps).await?;
+    //                     info!(block, pool=?pool, fee, non_weth=?non_weth, liq_eth, "scanner: V3 candidate queued");
+    //                 }
+    //             }
+    //         }
+    //     }
+    // }
 
     Ok(())
 }
@@ -275,16 +308,17 @@ fn decode_v2_pair_created(lg: &Log) -> Option<(H160, H160, H160)> {
     Some((t0, t1, pair))
 }
 
-fn decode_v3_pool_created(lg: &Log) -> Option<(H160, H160, u32, H160)> {
-    if lg.topics.len() < 4 || lg.topics[0] != TOPIC_V3_POOL_CREATED { return None; }
-    let t0 = H160::from_slice(&lg.topics[1].as_bytes()[12..]);
-    let t1 = H160::from_slice(&lg.topics[2].as_bytes()[12..]);
-    let fee = U256::from_big_endian(lg.topics[3].as_bytes()).as_u32();
-    if lg.data.0.len() < 64 { return None; }
-    // skip tickSpacing (first 32); pool at the tail 20 bytes of second slot
-    let pool = H160::from_slice(&lg.data.0[44..64]);
-    Some((t0, t1, fee, pool))
-}
+// for v3 enhancement
+// fn decode_v3_pool_created(lg: &Log) -> Option<(H160, H160, u32, H160)> {
+//     if lg.topics.len() < 4 || lg.topics[0] != TOPIC_V3_POOL_CREATED { return None; }
+//     let t0 = H160::from_slice(&lg.topics[1].as_bytes()[12..]);
+//     let t1 = H160::from_slice(&lg.topics[2].as_bytes()[12..]);
+//     let fee = U256::from_big_endian(lg.topics[3].as_bytes()).as_u32();
+//     if lg.data.0.len() < 64 { return None; }
+//     // skip tickSpacing (first 32); pool at the tail 20 bytes of second slot
+//     let pool = H160::from_slice(&lg.data.0[44..64]);
+//     Some((t0, t1, fee, pool))
+// }
 
 fn weth_filter(t0: H160, t1: H160, weth: AlloyAddress) -> (bool, H160, Option<WethSide>) {
     let w = H160::from_slice(weth.as_slice());
@@ -297,7 +331,7 @@ fn weth_filter(t0: H160, t1: H160, weth: AlloyAddress) -> (bool, H160, Option<We
     }
 }
 
-// -------- on-chain checks --------
+// -------- on-chain hot --------
 async fn v2_liquidity_eth(http_reads: Arc<Provider<Http>>, pair: H160, t0: H160, t1: H160, weth: AlloyAddress) -> Option<f64> {
     let pairc = UniV2Pair::new(pair, http_reads);
     if let Ok((r0, r1, _)) = pairc.get_reserves().call().await {
@@ -311,14 +345,15 @@ async fn v2_liquidity_eth(http_reads: Arc<Provider<Http>>, pair: H160, t0: H160,
     None
 }
 
-async fn v3_liquidity_any(http_reads: Arc<Provider<Http>>, pool: H160) -> Option<f64> {
-    let poolc = UniV3Pool::new(pool, http_reads);
-    if let Ok(liq) = poolc.liquidity().call().await {
-        // v3's liquidity is not directly ETH; treat >0 as positive and return a dummy small >0 value
-        if liq > u128::try_from(U256::zero()).unwrap() { return Some(0.1); } // Return a reasonable default
-    }
-    None
-}
+// V3 enhancement
+// async fn v3_liquidity_any(http_reads: Arc<Provider<Http>>, pool: H160) -> Option<f64> {
+//     let poolc = UniV3Pool::new(pool, http_reads);
+//     if let Ok(liq) = poolc.liquidity().call().await {
+//         // v3's liquidity is not directly ETH; treat >0 as positive and return a dummy small >0 value
+//         if liq > u128::try_from(U256::zero()).unwrap() { return Some(0.1); } // Return a reasonable default
+//     }
+//     None
+// }
 
 async fn saw_swap_in_block(http_logs: Arc<Provider<Http>>, addr: H160, block: u64, kind: RouterKind) -> Result<bool> {
     let topic = match kind { RouterKind::V2 => TOPIC_V2_SWAP, RouterKind::V3 => TOPIC_V3_SWAP };
@@ -342,12 +377,14 @@ async fn enqueue_validation(
     _kind: RouterKind,
     _reason: &str,
     _liq_eth: f64,
+    token_deployer: Option<H160>,
     deps: &Deps
 ) -> Result<()> {
     let pair_ax = AlloyAddress::from_slice(pair_or_pool.as_bytes());
     let token0_ax = AlloyAddress::from_slice(token0.as_bytes());
     let token1_ax = AlloyAddress::from_slice(token1.as_bytes());
     let non_weth_ax = AlloyAddress::from_slice(non_weth.as_bytes());
+    let token_deployer_ax = token_deployer.map(|addr| AlloyAddress::from_slice(addr.as_bytes()));
 
     let pair_info = PairInfo::new(
         token0_ax,
@@ -373,6 +410,8 @@ async fn enqueue_validation(
                 pair_ax,
                 Some(non_weth_ax),
                 Some(PairSource::Scanner),
+                Some(created_block),
+                token_deployer_ax,
             );
 
             if let Err(e) = deps.storage.enqueue_val_job(deps.chain_id, &job) {

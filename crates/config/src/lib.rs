@@ -8,6 +8,7 @@ pub struct AppCfg {
     pub ws: String,
     pub http: String,
     pub api: ApiCfg,
+    pub uniswap: UniSwapCfg,
     pub watcher: WatcherCfg,
     pub scanner: ScannerCfg,
     pub validator: ValidatorCfg,
@@ -17,6 +18,27 @@ pub struct AppCfg {
     pub trader: TraderCfg,
     pub position_manager: PositionManagerCfg,
     pub notification: Option<notification::NotificationConfig>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct UniSwapCfg {
+    pub weth: String,
+    pub uniswap_v2: UniSwapV2Cfg,
+    pub uniswap_v3: UniSwapV3Cfg,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct UniSwapV2Cfg {
+    pub factory: String,
+    pub router: String,
+    pub position_manager: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct UniSwapV3Cfg {
+    pub factory: String,
+    pub router: String,
+    pub position_manager: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -142,6 +164,11 @@ pub struct ValidationRules {
     pub allow_tokens: Vec<String>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ValidatorHotTier2 {
+    pub min_risk_score: Option<i32>,
+}
+
 // in sniper_config
 // in sniper_config
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -150,16 +177,22 @@ pub struct ValidatorHotThresholds {
     pub max_price_impact_pct: Option<f32>,
     pub max_tax_pct: Option<f32>,
     pub warn_tax_pct: Option<f32>,
+    pub age_young_penalty: Option<f32>,
+    pub age_fresh_hard_fail: Option<bool>,
+    pub max_deployer_token_pct: Option<f64>,
+    pub max_age_blocks: Option<u64>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct ValidatorHotDisqualifiers{
-    pub proxy_detected: bool,
-    pub lp_owned_by_deployer: bool,
-    pub sell_simulation_fail: bool,
-    pub liquidity_too_low: bool,
-    pub price_impact_too_high: bool,
-}
+// #[derive(Clone, Debug, Serialize, Deserialize)]
+// pub struct ValidatorHotDisqualifiers{
+//     pub proxy_detected: bool,
+//     pub lp_owned_by_deployer: bool,
+//     pub sell_simulation_fail: bool,
+//     pub buy_simulation_fail: bool,
+//     pub liquidity_too_low: bool,
+//     pub price_impact_too_high: bool,
+//     pub round_trip_loss_too_high: bool,
+// }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ValidatorHotWeights{
@@ -171,6 +204,23 @@ pub struct ValidatorHotWeights{
     pub medium_sell_tax: Option<f32>,
     pub max_tx_or_wallet: Option<f32>,
     pub deployer_high_supply: Option<f32>,
+    pub supply_mint_power: Option<f32>,
+    pub supply_burn_power: Option<f32>,
+    pub supply_rebase_power: Option<f32>,
+    pub supply_balance_set_power: Option<f32>,
+    pub supply_high_supply: Option<f32>,
+    pub supply_very_high_supply: Option<f32>,
+    pub supply_insane_supply: Option<f32>,
+    pub age_fresh_penalty: Option<f32>,
+    pub age_very_young_penalty: Option<f32>,
+    pub age_young_penalty: Option<f32>,
+    pub lp_weight: Option<f64>,
+    pub lp_tiny_liquidity_penalty: Option<f64>,
+    pub lp_unlocked_penalty: Option<f64>,
+    pub lp_owner_family_high_threshold_pct: Option<f64>,
+    pub lp_owner_family_critical_threshold_pct: Option<f64>,
+    pub lp_owner_family_high_penalty: Option<f64>,
+    pub lp_owner_family_critical_penalty: Option<f64>,
 }
 
 
@@ -197,14 +247,29 @@ pub struct ValidatorHotProbeBuy{
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ValidatorHotSimulation {
+    pub enabled: bool,
+    pub pool_size: usize,
+    pub base_port: u16,
+    pub fork_url: String,
+    pub test_buy_eth: f64,
+    pub max_round_trip_loss_pct: f64,
+    pub simulate_sell: bool,
+    pub timeout_ms: u64,
+    pub min_tokens_threshold: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ValidatorHotCfg {
-    pub disqualifiers: Option<ValidatorHotDisqualifiers>,
+    pub simulation: Option<ValidatorHotSimulation>,
+    // pub disqualifiers: Option<ValidatorHotDisqualifiers>,
     pub thresholds: Option<ValidatorHotThresholds>,
     pub weights: Option<ValidatorHotWeights>,
     pub bonuses: Option<ValidatorHotBonuses>,
     pub decisions: Option<ValidatorHotDecisions>,
     pub probe_buy: Option<ValidatorHotProbeBuy>,
     pub allowlist_routers: Option<Vec<String>>,
+    pub tier2: Option<ValidatorHotTier2>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -214,6 +279,7 @@ pub struct ValidatorCfg {
     pub concurrency: usize,
     pub mode: ValidationMode,
     pub hot: Option<ValidatorHotCfg>,   // <-- add this
+    pub api_key1: String
 }
 
 

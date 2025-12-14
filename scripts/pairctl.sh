@@ -47,7 +47,7 @@ LOG_DIR="${PROJECT_ROOT}/logs"
 PID_DIR="${PROJECT_ROOT}/run"
 mkdir -p "${LOG_DIR}" "${PID_DIR}"
 
-# --- Tool checks ---
+# --- Tool hot ---
 command -v docker >/dev/null || { echo "docker not found"; exit 1; }
 command -v sqlx   >/dev/null || { echo "sqlx not found"; exit 1; }
 

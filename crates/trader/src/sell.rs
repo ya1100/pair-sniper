@@ -3,18 +3,19 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use tracing::{info, warn, error};
 use alloy_primitives::{Uint, B256};
-// use alloy_primitives::{FixedBytes, Uint, B256};
 use alloy_primitives::Address as AlloyAddress;
 use ethers::{
     prelude::*,
     types::U256 as EU256,
 };
-use notification::{SellInfo, TradeEvent};
+// use notification::{SellInfo, TradeEvent};
+use notification::{SellInfo, SellFailedInfo, TradeEvent};
 use crate::{TraderCfg, RoutersCfg, TraderDeps};
 use crate::gas::{GasOptimizer, GasParams};
 use storage_hot::{HotStore};
-// use storage_hot::{HotStore, SellJob};
 use sniper_state::SharedState;
+
+const MAX_SELL_RETRIES: u32 = 2;
 
 // Uniswap V2 (sell path needs token->ETH + getAmountsOut)
 abigen!(
@@ -94,25 +95,55 @@ pub async fn start_sell_worker(
     hot: Arc<HotStore>,
     deps: TraderDeps,
     state: SharedState,
+    shared_client: Option<Arc<NonceManagerMiddleware<SignerMiddleware<Provider<Http>, LocalWallet>>>>,
 
 ) -> Result<()> {
     // Build signer + provider (send-only)
-    let pk_hex: String = cfg.private_key_env.parse()
-        .map_err(|e| anyhow::anyhow!("Failed to parse private_key_env address: {}", e))?;
+    // let pk_hex: String = cfg.private_key_env.parse()
+    //     .map_err(|e| anyhow::anyhow!("Failed to parse private_key_env address: {}", e))?;
+    //
+    // let wallet: LocalWallet = pk_hex.parse::<LocalWallet>()
+    //     .context("invalid private key")?
+    //     .with_chain_id(chain_id);
+    //
+    // let wallet_address = wallet.address();
+    //
+    // let provider = Provider::<Http>::try_from(cfg.http_send.clone())
+    //     .with_context(|| format!("http provider {}", cfg.http_send))?
+    //     .interval(std::time::Duration::from_millis(200));
+    //
+    // let client = SignerMiddleware::new(provider, wallet);
+    // let client = NonceManagerMiddleware::new(client, wallet_address);
+    // let client = std::sync::Arc::new(client);
 
-    let wallet: LocalWallet = pk_hex.parse::<LocalWallet>()
-        .context("invalid private key")?
-        .with_chain_id(chain_id);
 
-    let wallet_address = wallet.address();
 
-    let provider = Provider::<Http>::try_from(cfg.http_send.clone())
-        .with_context(|| format!("http provider {}", cfg.http_send))?
-        .interval(std::time::Duration::from_millis(200));
+    let (client, wallet_address) = if let Some(client) = shared_client {
+        info!("sell-worker: using shared nonce-managed client");
+        // Extract wallet address: NonceManagerMiddleware -> SignerMiddleware -> get signer
+        let wallet_address = client.inner().signer().address();
+        (client, wallet_address)
+    } else {
+        info!("sell-worker: creating own client");
+        let pk_hex: String = cfg.private_key_env.parse()
+            .map_err(|e| anyhow::anyhow!("Failed to parse private_key_env address: {}", e))?;
 
-    let client = SignerMiddleware::new(provider, wallet);
-    let client = NonceManagerMiddleware::new(client, wallet_address);
-    let client = std::sync::Arc::new(client);
+        let wallet: LocalWallet = pk_hex.parse::<LocalWallet>()
+            .context("invalid private key")?
+            .with_chain_id(chain_id);
+
+        let wallet_address = wallet.address();
+
+        let provider = Provider::<Http>::try_from(cfg.http_send.clone())
+            .with_context(|| format!("http provider {}", cfg.http_send))?
+            .interval(std::time::Duration::from_millis(200));
+
+        let signer = SignerMiddleware::new(provider, wallet);
+        let nonce_mgr = NonceManagerMiddleware::new(signer, wallet_address);
+        (Arc::new(nonce_mgr), wallet_address)
+    };
+
+    // let wallet_address = client.address();
 
     let router = IUniswapV2Router02::new(alloy_to_h160(routers.uniswap_v2_router02), client.clone());
     let gas_optimizer = GasOptimizer::new(cfg.gas.clone());
@@ -141,7 +172,40 @@ pub async fn start_sell_worker(
 
         info!(count = jobs.len(), "sell-worker: dequeued jobs");
 
-        for (key, job) in jobs {
+        for (key, mut job) in jobs {
+
+            if job.retry_count >= MAX_SELL_RETRIES {
+                error!(
+                    token=?job.token,
+                    retry_count=job.retry_count,
+                    "sell-worker: max retries exceeded, marking as failed"
+                );
+
+                // Send failure notification
+                if let Some(notifier) = &deps.notifier {
+                    notifier.notify(TradeEvent::SellFailed(SellFailedInfo {
+                        token_address: format!("{:?}", job.token),
+                        pair_address: format!("{:?}", job.pair),
+                        retry_attempts: job.retry_count,
+                        last_error: job.last_error.clone().unwrap_or_else(|| "Unknown error".to_string()),
+                        tokens_amount: job.entry_amount_token_wei.clone().unwrap_or_else(|| "0".to_string()),
+                        timestamp_ms: now_ms_i128() as i64,
+                    }));
+                }
+
+                // Remove from hot storage AND in-memory state
+                if let Err(e) = hot.ack_sell_job(&key) {
+                    warn!(error=%e, "sell-worker: failed to ack failed job");
+                }
+                state.remove_position(job.token);
+
+                warn!(
+                    token=?job.token,
+                    "sell-worker: position removed from queue after max retries"
+                );
+                continue;
+            }
+
             // Dedup by side + optional entry_tx tag
             let tag_hex = job.entry_tx.as_deref();
             match hot.mark_trade_sent_if_new_ext(chain_id, job.pair, "SELL", tag_hex) {
@@ -163,27 +227,72 @@ pub async fn start_sell_worker(
             }
 
             // Determine amount to sell (expect full size in entry_amount_token_wei for now)
+            // let amount_in = match &job.entry_amount_token_wei {
+            //     Some(s) => match EU256::from_dec_str(s) {
+            //         Ok(v) => v,
+            //         Err(e) => {
+            //             warn!(error=%e, "sell-worker: invalid entry_amount_token_wei; skipping");
+            //             let _ = hot.ack_sell_job(&key);
+            //             continue;
+            //         }
+            //     },
+            //     None => {
+            //         warn!("sell-worker: no entry_amount_token_wei provided; skipping");
+            //         let _ = hot.ack_sell_job(&key);
+            //         continue;
+            //     }
+            // };
+
             let amount_in = match &job.entry_amount_token_wei {
                 Some(s) => match EU256::from_dec_str(s) {
                     Ok(v) => v,
                     Err(e) => {
-                        warn!(error=%e, "sell-worker: invalid entry_amount_token_wei; skipping");
+                        warn!(error=%e, "sell-worker: invalid entry_amount_token_wei");
+
+                        // Increment retry and re-enqueue
+                        job.retry_count += 1;
+                        job.last_error = Some(format!("Invalid token amount: {}", e));
+
+                        if let Err(e) = hot.update_sell_job(&key, &job) {
+                            error!(error=%e, "sell-worker: failed to update job retry count");
+                        }
+
                         let _ = hot.ack_sell_job(&key);
                         continue;
                     }
                 },
                 None => {
-                    warn!("sell-worker: no entry_amount_token_wei provided; skipping");
+                    warn!("sell-worker: no entry_amount_token_wei provided");
+
+                    // Increment retry and re-enqueue
+                    job.retry_count += 1;
+                    job.last_error = Some("Missing token amount".to_string());
+
+                    if let Err(e) = hot.update_sell_job(&key, &job) {
+                        error!(error=%e, "sell-worker: failed to update job retry count");
+                    }
+
                     let _ = hot.ack_sell_job(&key);
                     continue;
                 }
             };
 
+
+            // if amount_in.is_zero() {
+            //     warn!("sell-worker: amount_in is zero; skipping");
+            //     let _ = hot.ack_sell_job(&key);
+            //     continue;
+            // }
+
             if amount_in.is_zero() {
-                warn!("sell-worker: amount_in is zero; skipping");
+                warn!("sell-worker: amount_in is zero");
+                job.retry_count += 1;
+                job.last_error = Some("Zero token amount".to_string());
+                let _ = hot.update_sell_job(&key, &job);
                 let _ = hot.ack_sell_job(&key);
                 continue;
             }
+
 
             // Ensure allowance for router
             let token_addr = alloy_to_h160(job.token);
@@ -199,23 +308,83 @@ pub async fn start_sell_worker(
                 }
             };
 
+            // if allowance < amount_in {
+            //     // Approve max to reduce future approves
+            //     let max_u256 = EU256::max_value();
+            //     info!(token=?job.token, "sell-worker: approving router");
+            //     match erc20.approve(router_addr, max_u256).send().await {
+            //         Ok(pending) => {
+            //             let txh = pending.tx_hash();
+            //             info!(?txh, "sell-worker: approve submitted");
+            //             let _ = pending.await; // best-effort wait
+            //         }
+            //         Err(e) => {
+            //             warn!(error=%e, "sell-worker: approve failed");
+            //             // Do not ack the job; let it retry later
+            //             continue;
+            //         }
+            //     }
+            // }
+
             if allowance < amount_in {
-                // Approve max to reduce future approves
                 let max_u256 = EU256::max_value();
                 info!(token=?job.token, "sell-worker: approving router");
+
                 match erc20.approve(router_addr, max_u256).send().await {
                     Ok(pending) => {
                         let txh = pending.tx_hash();
                         info!(?txh, "sell-worker: approve submitted");
-                        let _ = pending.await; // best-effort wait
+
+                        match pending.await {
+                            Ok(Some(receipt)) => {
+                                if receipt.status.map(|s| s.as_u64()) == Some(1) {
+                                    info!(?txh, "sell-worker: approve confirmed");
+                                } else {
+                                    warn!(?txh, "sell-worker: approve reverted");
+                                    job.retry_count += 1;
+                                    job.last_error = Some("Approve transaction reverted".to_string());
+                                    let _ = hot.update_sell_job(&key, &job);
+                                    continue;
+                                }
+                            }
+                            Ok(None) => {
+                                warn!(?txh, "sell-worker: approve dropped");
+                                job.retry_count += 1;
+                                job.last_error = Some("Approve transaction dropped".to_string());
+                                let _ = hot.update_sell_job(&key, &job);
+                                continue;
+                            }
+                            Err(e) => {
+                                warn!(error=%e, "sell-worker: approve receipt error");
+                                job.retry_count += 1;
+                                job.last_error = Some(format!("Approve error: {}", e));
+                                let _ = hot.update_sell_job(&key, &job);
+                                continue;
+                            }
+                        }
                     }
                     Err(e) => {
+                        let err_msg = format!("{:?}", e);
                         warn!(error=%e, "sell-worker: approve failed");
-                        // Do not ack the job; let it retry later
+
+                        // Increment retry count
+                        job.retry_count += 1;
+                        job.last_error = Some(format!("Approve failed: {}", err_msg));
+
+                        if let Err(e) = hot.update_sell_job(&key, &job) {
+                            error!(error=%e, "sell-worker: failed to update job");
+                        }
+
+                        // Wait before retry if nonce conflict
+                        if err_msg.contains("nonce") {
+                            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                        }
+
                         continue;
                     }
                 }
             }
+
 
             // Quote TOKEN->WETH out and set amountOutMin via slippage
             let path = vec![token_addr, alloy_to_h160(routers.weth)];
@@ -322,25 +491,72 @@ pub async fn start_sell_worker(
                     let amount_in_alloy = ethers_u256_to_alloy(amount_in);
 
                     // Wait for receipt
+                    // let receipt = match pending.await {
+                    //     Ok(Some(r)) => r,
+                    //     Ok(None) => {
+                    //         warn!(?tx_hash, "sell-worker: tx dropped");
+                    //         continue;
+                    //     }
+                    //     Err(e) => {
+                    //         error!(error=%e, ?tx_hash, "sell-worker: receipt error");
+                    //         continue;
+                    //     }
+                    // };
                     let receipt = match pending.await {
                         Ok(Some(r)) => r,
                         Ok(None) => {
                             warn!(?tx_hash, "sell-worker: tx dropped");
+
+                            // Re-enqueue with incremented retry
+                            job.retry_count += 1;
+                            job.last_error = Some("Transaction dropped from mempool".to_string());
+
+                            if let Err(e) = hot.enqueue_sell_job(chain_id, &job) {
+                                error!(error=%e, "sell-worker: failed to re-enqueue dropped tx");
+                            }
+
                             continue;
                         }
                         Err(e) => {
                             error!(error=%e, ?tx_hash, "sell-worker: receipt error");
+
+                            // Re-enqueue with incremented retry
+                            job.retry_count += 1;
+                            job.last_error = Some(format!("Receipt error: {}", e));
+
+                            if let Err(e) = hot.enqueue_sell_job(chain_id, &job) {
+                                error!(error=%e, "sell-worker: failed to re-enqueue after receipt error");
+                            }
+
                             continue;
                         }
                     };
 
+
                     // In the sell worker, fix the close_position call:
+                    // let success = receipt.status.map(|s| s.as_u64() == 1).unwrap_or(false);
+                    //
+                    // if !success {
+                    //     warn!(?tx_hash, "sell-worker: tx reverted");
+                    //     continue;
+                    // }
+
                     let success = receipt.status.map(|s| s.as_u64() == 1).unwrap_or(false);
 
                     if !success {
                         warn!(?tx_hash, "sell-worker: tx reverted");
+
+                        // Re-enqueue with incremented retry
+                        job.retry_count += 1;
+                        job.last_error = Some("Transaction reverted on-chain".to_string());
+
+                        if let Err(e) = hot.enqueue_sell_job(chain_id, &job) {
+                            error!(error=%e, "sell-worker: failed to re-enqueue reverted tx");
+                        }
+
                         continue;
                     }
+
 
                     // // Parse actual ETH received from logs (more accurate)
                     // let eth_out_actual = receipt.logs.iter()
@@ -510,9 +726,29 @@ pub async fn start_sell_worker(
                         "sell-worker: sell completed"
                     );
                 }
+                // Err(e) => {
+                //     error!(error=%e, "sell-worker: send failed");
+                // }
                 Err(e) => {
+                    let err_msg = format!("{:?}", e);
                     error!(error=%e, "sell-worker: send failed");
+
+                    // Increment retry count
+                    job.retry_count += 1;
+                    job.last_error = Some(format!("Send failed: {}", err_msg));
+
+                    // Re-enqueue for retry
+                    if let Err(e) = hot.enqueue_sell_job(chain_id, &job) {
+                        error!(error=%e, "sell-worker: failed to re-enqueue after send error");
+                    } else {
+                        info!(
+                            token=?job.token,
+                            retry_count=job.retry_count,
+                            "sell-worker: job re-enqueued for retry"
+                        );
+                    }
                 }
+
             }
         }
     }

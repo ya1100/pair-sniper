@@ -331,6 +331,8 @@ async fn enqueue_sell(
         tp_pct: pnl_pct,
         sl_pct: None,
         source: PairSource::Manual,
+        retry_count: 0,
+        last_error: None
     };
 
 
