@@ -100,7 +100,7 @@ sniper:
 
 trader:
   http_send: *http
-  private_key_env: "0x43c8d57846fb358b3a5528f13f0883b0d17a53948cf3b318d7b7b1d0dd580ffe"
+  private_key_env: "xxxxx"
   slippage_bps: 300
   buy_amount_eth: 0.002
   amount_eth_per_trade: 0.0007
@@ -134,7 +134,7 @@ position_manager:
 notification:
   telegram:
     enabled: true
-    bot_token: "8552301365:AAE2ahoCR8Y1R5pFOM382V_vGcntKykjUYQ"
-    chat_id: "5974113682"
+    bot_token: "xxxxx"
+    chat_id: "xxxxx"
     retry_attempts: 3
     timeout_secs: 5
