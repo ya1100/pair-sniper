@@ -100,7 +100,7 @@ sniper:
 
 trader:
   http_send: *http
-  private_key_env: "0x10ee40dc63cf362c4f0fa103ae25547a9e6dda8b79153e4639dc19417d69c1b3"
+  private_key_env: "xxxx"
   slippage_bps: 300
   buy_amount_eth: 0.02
   amount_eth_per_trade: 0.0007
